@@ -16,6 +16,12 @@ let spendingData = [];
 
 // State
 let spFY = null;           // selected FY (null = latest)
+let spPeriod = 'fy';       // 'fy' | 'r12' (rolling 12 months) | 'all' | 'custom'
+let spFrom = '', spTo = '';// custom range, YYYY-MM-DD (either may be blank = open-ended)
+let spView = 'cats';       // 'cats' (by category) | 'txns' (all transactions, flat ledger)
+let spSortAll = {col:'date', dir:-1};  // all-transactions ledger sort (newest first)
+let spAllLimit = 500;      // ledger rows rendered before "Show more"
+const SP_VIEW_KEY = 'pt_sp_view';      // UI-only; listed in BACKUP_IGNORED_KEYS
 let spCard = '';            // selected card ('' = all, '__none__' = rows with no card, e.g. CSV imports)
 let spCatFilter = null;    // selected category (money out)
 let spInCatFilter = null;  // selected category (money in)
@@ -43,10 +49,84 @@ const SP_CAT_ICON = {
 
 function initSpending(){
   loadSpending();
+  spLoadView();
   const fys = [...new Set(spendingData.map(d=>d.fy))].filter(f=>f!=null).sort((a,b)=>b-a);
   if(!spFY || !fys.includes(spFY)) spFY = fys[0];
   renderSpFYBar();
   renderSpending();
+}
+
+// ── Period selection (FY / rolling 12 months / all time / custom) ────────
+function spLoadView(){
+  try{
+    const v = JSON.parse(localStorage.getItem(SP_VIEW_KEY) || 'null');
+    if(!v) return;
+    if(['fy','r12','all','custom'].includes(v.period)) spPeriod = v.period;
+    if(typeof v.fy === 'number') spFY = v.fy;
+    if(typeof v.from === 'string') spFrom = v.from;
+    if(typeof v.to === 'string') spTo = v.to;
+    if(v.view === 'cats' || v.view === 'txns') spView = v.view;
+  }catch(e){}
+}
+function spSaveView(){
+  try{ localStorage.setItem(SP_VIEW_KEY, JSON.stringify({period:spPeriod, fy:spFY, from:spFrom, to:spTo, view:spView})); }catch(e){}
+}
+
+// Rolling 12 months = the 12 months ending today, inclusive (29 Nov 2025 → 28 Nov 2026 on 28 Nov 2026).
+function spRange(){
+  if(spPeriod === 'r12'){
+    const e = new Date();
+    const st = new Date(e.getFullYear()-1, e.getMonth(), e.getDate());
+    if(st.getMonth() === e.getMonth()) st.setDate(st.getDate()+1);   // 29 Feb start rolls to 1 Mar by itself
+    return {from: localDateStr(st), to: localDateStr(e)};
+  }
+  if(spPeriod === 'custom'){
+    let f = spFrom || '0000-01-01', t = spTo || '9999-12-31';
+    if(f > t) [f, t] = [t, f];
+    return {from: f, to: t};
+  }
+  return null;
+}
+function spPeriodMatch(d){
+  if(spPeriod === 'all') return true;
+  if(spPeriod === 'fy')  return d.fy === spFY;
+  const r = spRange();
+  return d.date >= r.from && d.date <= r.to;
+}
+function spFmtDate(s){
+  const d = new Date(s + 'T00:00:00');
+  return isNaN(d) ? s : d.toLocaleDateString('en-AU', {day:'numeric', month:'short', year:'numeric'});
+}
+function spPeriodLabel(){
+  if(spPeriod === 'fy')  return 'FY' + spFY;
+  if(spPeriod === 'r12') return 'Last 12 months';
+  if(spPeriod === 'all') return 'All time';
+  const r = spRange();
+  if(!spFrom && !spTo) return 'All time';
+  return (spFrom ? spFmtDate(r.from) : 'Start') + ' – ' + (spTo ? spFmtDate(r.to) : 'today');
+}
+// Range the current selection covers — used to pre-fill the custom pickers.
+function spEffectiveRange(){
+  if(spPeriod === 'fy' && spFY) return {from:`${spFY-1}-07-01`, to:`${spFY}-06-30`};
+  if(spPeriod === 'r12' || spPeriod === 'custom') return spRange();
+  const ds = spendingData.map(d => d.date).sort();
+  return {from: ds[0] || '', to: ds[ds.length-1] || ''};
+}
+function setSpPeriod(p){
+  if(p === 'custom' && spPeriod !== 'custom'){
+    const r = spEffectiveRange(); spFrom = r.from; spTo = r.to;
+  }
+  spPeriod = p; spCatFilter = null; spInCatFilter = null; spAllLimit = 500;
+  spSaveView(); renderSpFYBar(); renderSpending();
+}
+function setSpRange(){
+  spFrom = $('sp-from')?.value || ''; spTo = $('sp-to')?.value || '';
+  spCatFilter = null; spInCatFilter = null; spAllLimit = 500;
+  spSaveView(); renderSpending();
+}
+function setSpView(v){
+  spView = v; spAllLimit = 500;
+  spSaveView(); renderSpFYBar(); renderSpending();
 }
 
 // ── Card filter (cards come from Odoo journals; CSV rows have no card) ──
@@ -77,20 +157,31 @@ function renderSpFYBar(){
   renderSpCardFilter();
   const bar = $('sp-fy-bar');
   if(!bar) return;
-  bar.innerHTML = fys.map(fy=>
-    `<button class="fpill${spFY===fy?' active':''}" onclick="setSpFY(${fy})">FY${fy}</button>`
-  ).join('');
+  const pill = (act, fn, label) => `<button class="fpill${act?' active':''}" onclick="${fn}">${label}</button>`;
+  bar.innerHTML = pill(spPeriod==='r12', "setSpPeriod('r12')", 'Last 12M')
+    + fys.map(fy => pill(spPeriod==='fy' && spFY===fy, `setSpFY(${fy})`, 'FY'+fy)).join('')
+    + pill(spPeriod==='all', "setSpPeriod('all')", 'All')
+    + pill(spPeriod==='custom', "setSpPeriod('custom')", 'Custom');
+  const rng = $('sp-range');
+  if(rng){
+    rng.style.display = spPeriod === 'custom' ? 'flex' : 'none';
+    if($('sp-from')) $('sp-from').value = spFrom;
+    if($('sp-to'))   $('sp-to').value   = spTo;
+  }
+  const vb = $('sp-view-bar');
+  if(vb) vb.innerHTML = pill(spView==='cats', "setSpView('cats')", 'By category')
+                      + pill(spView==='txns', "setSpView('txns')", 'All transactions');
 }
 
 function setSpFY(fy){
-  spFY = fy; spCatFilter = null; spInCatFilter = null;
-  renderSpFYBar(); renderSpending();
+  spFY = fy; spPeriod = 'fy'; spCatFilter = null; spInCatFilter = null; spAllLimit = 500;
+  spSaveView(); renderSpFYBar(); renderSpending();
 }
 
 function getSpData(){
   const search = ($('sp-search')?.value||'').toLowerCase();
   return spendingData.filter(d => {
-    if(d.fy !== spFY) return false;
+    if(!spPeriodMatch(d)) return false;
     if(!spCardMatch(d)) return false;
     if(search && !d.merchant.toLowerCase().includes(search) && !d.details.toLowerCase().includes(search)) return false;
     return true;
@@ -101,7 +192,7 @@ function renderSpending(){
   const data = getSpData();
 
   // ── Summary cards ───────────────────────────────────────────────
-  const transfers = spendingData.filter(d=>d.fy===spFY&&d.category==='__TRANSFERS__'&&spCardMatch(d));
+  const transfers = spendingData.filter(d=>spPeriodMatch(d)&&d.category==='__TRANSFERS__'&&spCardMatch(d));
   const totalSpent   = transfers.reduce((s,d)=>s+d.amount,0); // positive = payment into CC
   const totalOut = data.filter(d=>d.amount<0&&!SP_MONEY_IN.has(d.category)&&!SP_EXCLUDE.has(d.category))
                        .reduce((s,d)=>s+(-d.amount),0);
@@ -110,7 +201,7 @@ function renderSpending(){
   const net = totalIn - totalOut;
 
   $('sp-cards').innerHTML = [
-    {l:'Total Paid (Credit Card)', v:'$'+totalSpent.toLocaleString('en-AU',{minimumFractionDigits:0,maximumFractionDigits:0}), s:'neg', sub:'FY'+spFY+' card payments made', big:true, tint:'var(--debt-red)'},
+    {l:'Total Paid (Credit Card)', v:'$'+totalSpent.toLocaleString('en-AU',{minimumFractionDigits:0,maximumFractionDigits:0}), s:'neg', sub:spPeriodLabel()+' card payments made', big:true, tint:'var(--debt-red)'},
     {l:'Total Categorised Spend',  v:'$'+totalOut.toLocaleString('en-AU',{minimumFractionDigits:0,maximumFractionDigits:0}), s:'neg', sub:'All money out', tint:'var(--debt-coral)'},
     {l:'Money In (Refunds etc.)',   v:'$'+totalIn.toLocaleString('en-AU',{minimumFractionDigits:0,maximumFractionDigits:0}),  s:'pos', sub:'Refunds + credits', tint:'var(--cat-income)'},
     {l:'Net Spend',                 v:'$'+(Math.abs(net)).toLocaleString('en-AU',{minimumFractionDigits:0,maximumFractionDigits:0}), s:net>=0?'pos':'neg', sub:net>=0?'Net ahead':'Net out', tint:(net>=0?'var(--asset-teal)':'var(--debt-brick)')},
@@ -136,6 +227,13 @@ function renderSpending(){
       prev[id] = target; el.dataset.rawVal = String(target); el.textContent = fmt(target);
     }
   });
+
+  // ── View switch: flat ledger vs category breakdown ─────────────
+  const ledger = spView === 'txns';
+  if($('sp-out-sec')) $('sp-out-sec').style.display = ledger ? 'none' : '';
+  if($('sp-in-sec'))  $('sp-in-sec').style.display  = ledger ? 'none' : '';
+  if($('sp-all-sec')) $('sp-all-sec').style.display = ledger ? '' : 'none';
+  if(ledger){ renderSpAllTxns(data); return; }
 
   // ── Money Out ───────────────────────────────────────────────────
   $('sp-out-total').textContent = '$'+totalOut.toLocaleString('en-AU',{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -571,7 +669,7 @@ function importSpendingCSV(input){
     saveSpending();
     // Update FY to show the imported data's FY
     const fys = [...new Set(spendingData.map(d=>d.fy))].filter(f=>f!=null).sort((a,b)=>b-a);
-    spFY = fys[fys.length-1];
+    spFY = fys[fys.length-1]; spPeriod = 'fy';
     spCatFilter=null; spInCatFilter=null;
     renderSpFYBar();
     renderSpending();
@@ -591,6 +689,53 @@ function clearSpendingData(){
   notify('Spending data cleared.','ok');
 }
 
+
+// ── All transactions (flat ledger, every row in the selected period) ───
+function renderSpAllTxns(data){
+  const s = spSortAll;
+  const hasCard = spendingData.some(d => d.card);
+  const lbl = d => d.category === '__TRANSFERS__' ? 'Card payment' : (SP_IN_LABEL[d.category] || d.category);
+  const rows = [...data].sort((a,b)=>{
+    if(s.col==='date')     return s.dir*a.date.localeCompare(b.date);
+    if(s.col==='amount')   return s.dir*(Math.abs(a.amount)-Math.abs(b.amount));
+    if(s.col==='merchant') return s.dir*a.merchant.localeCompare(b.merchant);
+    if(s.col==='category') return s.dir*lbl(a).localeCompare(lbl(b));
+    if(s.col==='card')     return s.dir*(a.card||'').localeCompare(b.card||'');
+    return 0;
+  });
+  const out = rows.filter(d=>d.amount<0&&!SP_MONEY_IN.has(d.category)&&!SP_EXCLUDE.has(d.category)).reduce((t,d)=>t-d.amount,0);
+  const inn = rows.filter(d=>d.amount>0&&!SP_EXCLUDE.has(d.category)).reduce((t,d)=>t+d.amount,0);
+  const hasTransfers = rows.some(d=>SP_EXCLUDE.has(d.category));
+  $('sp-all-total').textContent = `${rows.length} transactions · Out ${n2(out)} · In ${n2(inn)}${hasTransfers?' (excl. card payments)':''}`;
+
+  const arrow = col => s.col===col ? (s.dir===-1?' ▼':' ▲') : '';
+  const th = (col, label, right) => `<th style="cursor:pointer;user-select:none;${right?'text-align:right;':''}" onclick="sortSpAll('${col}')">${label}${arrow(col)}</th>`;
+  $('sp-all-head').innerHTML = th('date','Date') + th('merchant','Merchant') + th('category','Category')
+    + (hasCard ? th('card','Card') : '') + th('amount','Amount',true);
+
+  const shown = rows.slice(0, spAllLimit);
+  $('sp-all-body').innerHTML = shown.length ? shown.map(d=>{
+    const xfer = SP_EXCLUDE.has(d.category);
+    const col = xfer ? 'var(--text3)' : (d.amount < 0 ? 'var(--red)' : 'var(--green)');
+    return `<tr${xfer?' style="opacity:.6"':''}>
+      <td style="color:var(--text3);font-size:12px;white-space:nowrap">${d.date}</td>
+      <td>${escHtml(d.merchant)}</td>
+      <td style="font-size:12px;color:var(--text2)">${SP_CAT_ICON[lbl(d)]||''} ${escHtml(lbl(d))}</td>
+      ${hasCard ? `<td style="font-size:12px;color:var(--text3)">${escHtml(d.card||'')}</td>` : ''}
+      <td style="text-align:right;font-family:var(--mono);color:${col};white-space:nowrap">${d.amount<0?'−':'+'}${n2(Math.abs(d.amount))}</td>
+    </tr>`;
+  }).join('') : `<tr><td colspan="${hasCard?5:4}" style="color:var(--text3);text-align:center;padding:16px">No transactions in ${escHtml(spPeriodLabel())}</td></tr>`;
+
+  const more = rows.length - shown.length;
+  $('sp-all-more').innerHTML = more > 0
+    ? `<button class="btn" onclick="spAllLimit+=500;renderSpending()" style="font-size:11px;padding:4px 12px">Show more (${more} remaining)</button>` : '';
+}
+
+function sortSpAll(col){
+  if(spSortAll.col===col) spSortAll.dir*=-1;
+  else { spSortAll.col=col; spSortAll.dir = (col==='date'||col==='amount') ? -1 : 1; }
+  renderSpending();
+}
 
 function sortSpTxn(col){
   if(spSortTxn.col===col) spSortTxn.dir*=-1;

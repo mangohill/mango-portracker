@@ -33,6 +33,7 @@ const BACKUP_EXPLICIT_KEYS = ['pt_trades','pt_divs','pt_props','pt_spending','pt
   'pt_price_cgt_cutoff_auto_saved','pt_pf_backfill_date','pt_pf_pruned_date','pt_super_last_fy','pt_property_last_fy',
   'pt_price_feed_url','pt_sync_key','pt_sync_gist_id','pt_sync_device','pt_last_sync'];
 const BACKUP_IGNORED_KEYS = [
+  'pt_sp_view',                                  // Spending tab period/view selection — a UI preference, not data
   'pt_last_backup_export',                       // written by the export itself
   'pt_last_restore',                             // when a backup was last restored here (stops Cloud Sync's auto-pull undoing it)
   'pt_bm_backfill_date','pt_pf_upgrade_date','pt_hist_rebuilt_v2','pt_bm_rebuilt_v2','pt_hist_rebuilt_v3','pt_bm_rebuilt_v3',    // once-a-day "already tried" throttles: restoring one could skip the history

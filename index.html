@@ -938,7 +938,7 @@
 
   <!-- FY selector + controls -->
   <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:18px">
-    <div style="font-family:var(--mono);font-size:11px;color:var(--text3);letter-spacing:.08em">FINANCIAL YEAR</div>
+    <div style="font-family:var(--mono);font-size:11px;color:var(--text3);letter-spacing:.08em">PERIOD</div>
     <div id="sp-fy-bar" style="display:flex;gap:6px;flex-wrap:wrap"></div>
     <div style="flex:1"></div>
     <input class="fi" type="text" id="sp-search" placeholder="Search merchant..." oninput="renderSpending()"
@@ -951,10 +951,32 @@
     </label>
     <button class="btn btn-r" onclick="clearSpendingData()" title="Clear all spending data">CLEAR</button>
   </div>
+  <!-- Custom date range (shown only for the Custom period) -->
+  <div id="sp-range" style="display:none;align-items:center;gap:8px;flex-wrap:wrap;margin:-6px 0 16px;font-family:var(--mono);font-size:11px;color:var(--text3);letter-spacing:.08em">
+    FROM <input class="fi" type="date" id="sp-from" onchange="setSpRange()" style="font-size:12px;padding:5px 10px">
+    TO <input class="fi" type="date" id="sp-to" onchange="setSpRange()" style="font-size:12px;padding:5px 10px">
+  </div>
+  <!-- View switch -->
+  <div id="sp-view-bar" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:16px"></div>
   <div id="sp-import-status" style="font-family:var(--mono);font-size:11px;color:var(--text3);margin-bottom:10px;display:none"></div>
 
+  <!-- All transactions (flat ledger) -->
+  <div class="fs" id="sp-all-sec" style="display:none">
+    <div class="fst" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+      <span>All Transactions</span>
+      <span id="sp-all-total" style="font-family:var(--mono);font-size:12px;color:var(--text3)"></span>
+    </div>
+    <div style="overflow-x:auto">
+      <table class="tbl" style="width:100%">
+        <thead><tr id="sp-all-head"></tr></thead>
+        <tbody id="sp-all-body"></tbody>
+      </table>
+    </div>
+    <div id="sp-all-more" style="margin-top:10px;text-align:center"></div>
+  </div>
+
   <!-- Money Out -->
-  <div class="fs" style="margin-bottom:16px">
+  <div class="fs" id="sp-out-sec" style="margin-bottom:16px">
     <div class="fst" style="display:flex;align-items:center;justify-content:space-between">
       <span>Money Out</span>
       <span id="sp-out-total" style="font-family:var(--mono);font-size:13px;color:var(--red)"></span>
@@ -977,7 +999,7 @@
   </div>
 
   <!-- Money In -->
-  <div class="fs">
+  <div class="fs" id="sp-in-sec">
     <div class="fst" style="display:flex;align-items:center;justify-content:space-between">
       <span>Money In</span>
       <span id="sp-in-total" style="font-family:var(--mono);font-size:13px;color:var(--green)"></span>
