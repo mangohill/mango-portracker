@@ -622,6 +622,18 @@ input[type="color"]::-webkit-color-swatch{border:none;border-radius:3px;}
 .pfc-bar-fill.pfc-bar-pos{background:var(--green);}
 .pfc-bar-fill.pfc-bar-neg{background:var(--red);}
 
+/* ── Spending: savings badge tinted like the Portfolio Change chips ──── */
+@media screen{
+  #sp-cards .card.sp-save-pos{background-image:linear-gradient(rgba(74,222,128,.06),rgba(74,222,128,.06));border-color:rgba(74,222,128,.14);}
+  #sp-cards .card.sp-save-neg{background-image:linear-gradient(rgba(240,113,120,.06),rgba(240,113,120,.06));border-color:rgba(240,113,120,.14);}
+  #sp-cards .card.sp-save-pos::before,
+  #sp-cards .card.sp-save-neg::before{opacity:0;}
+}
+@media screen and (hover:hover) and (pointer:fine){
+  #sp-cards .card.sp-save-pos:hover{background-image:linear-gradient(rgba(74,222,128,.10),rgba(74,222,128,.10));border-color:rgba(74,222,128,.34);box-shadow:0 8px 22px rgba(74,222,128,.10);}
+  #sp-cards .card.sp-save-neg:hover{background-image:linear-gradient(rgba(240,113,120,.10),rgba(240,113,120,.10));border-color:rgba(240,113,120,.34);box-shadow:0 8px 22px rgba(240,113,120,.10);}
+}
+
 /* ── Card flash animations (subtle) ──────────────────────────────────── */
 @keyframes flashPos{0%{background:var(--green-dim);border-color:rgba(74,222,128,.4)}100%{background:var(--surface);border-color:var(--border)}}
 @keyframes flashNeg{0%{background:var(--red-dim);border-color:rgba(240,113,120,.4)}100%{background:var(--surface);border-color:var(--border)}}

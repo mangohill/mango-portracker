@@ -219,10 +219,10 @@ function renderSpending(){
     {l:'Total Categorised Spend',  v:'$'+totalOut.toLocaleString('en-AU',{minimumFractionDigits:0,maximumFractionDigits:0}), s:'neg', sub:'All money out', tint:'var(--debt-coral)'},
     {l:'Money In (Refunds etc.)', v:'$'+totalInNoPay.toLocaleString('en-AU',{minimumFractionDigits:0,maximumFractionDigits:0}),  s:'pos', sub:'Refunds + credits, excl. alert income', tint:'var(--cat-income)'},
     {l:'Net Spend',                 v:'$'+(Math.abs(net)).toLocaleString('en-AU',{minimumFractionDigits:0,maximumFractionDigits:0}), s:net>=0?'pos':'neg', sub:net>=0?'Net ahead':'Net out', tint:(net>=0?'var(--asset-teal)':'var(--debt-brick)')},
-  ].concat(spIncomeCards(data)).map((c,i)=>`<div class="card" style="${cardTint(c.tint)}" id="sp-card-${i}">
+  ].concat(spIncomeCards(data)).map((c,i)=>`<div class="card${c.cls?' '+c.cls:''}" style="${cardTint(c.tint)}" id="sp-card-${i}">
     <div class="card-label">${c.l}</div>
     <div class="card-value ${c.s}" id="sp-kpi-${i}" style="${c.big?'font-size:22px':''}">${c.v}</div>
-    <div class="card-sub">${c.sub}</div>
+    <div class="card-sub${c.subCls?' '+c.subCls:''}">${c.sub}</div>
   </div>`).join('');
 
   // Animate badges when FY changes (like portfolio dashboard)
@@ -801,10 +801,16 @@ function spIncomeCards(data){
   const since = earliest && earliest < start
     ? 'since ' + new Date(start + 'T00:00:00').toLocaleDateString('en-AU', {day:'numeric', month:'short'}) : 'from bank alerts';
 
+  const money = n => (n < 0 ? '-' : '') + '$' + Math.round(Math.abs(n)).toLocaleString('en-AU');
+  const sign = saved >= 0 ? 'pos' : 'neg';          // .pos / .neg are the app's green / red
+
   return [
     {l:'Income (bank alerts)', v:fmt0(income), s:'pos', sub:since + split, tint:'var(--cat-income)'},
-    {l:'Net Savings Rate', v:(rate*100).toFixed(1) + '%', s:rate>=0?'pos':'neg',
-     sub:fmt0(income) + ' in − ' + fmt0(netSpend) + ' net spend', tint:(rate>=0?'var(--asset-teal)':'var(--debt-brick)')},
+    {l:'Net Savings Rate',
+     v:(rate*100).toFixed(1) + '% <span style="font-size:.72em">(' + money(saved) + ')</span>',
+     s:sign, subCls:sign, cls:'sp-save-' + sign,      // sp-save-* tint lives in app.css, like .pfc-pos / .pfc-neg
+     sub:fmt0(income) + ' in − ' + fmt0(netSpend) + ' net spend',
+     tint:saved >= 0 ? 'var(--green)' : 'var(--red)'},
   ];
 }
 
