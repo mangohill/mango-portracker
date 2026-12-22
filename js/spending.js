@@ -3,16 +3,19 @@
 function loadSpending(){
   try{
     const raw = localStorage.getItem('pt_spending');
-    if(raw){ spendingData = JSON.parse(raw); return; }
+    if(raw){ spendingData = JSON.parse(raw); spLoaded = true; return; }
   }catch(e){}
   // First load — seed with bundled data
   spendingData = SP_SEED.slice();
+  spLoaded = true;
   saveSpending();
 }
 function saveSpending(){
   localStorage.setItem('pt_spending', JSON.stringify(spendingData));
 }
 let spendingData = [];
+let spLoaded = false;      // true once spendingData has been read from storage
+let spInited = false;      // true once the Spending tab has been initialised
 
 // State
 let spFY = null;           // selected FY (null = latest)
@@ -29,9 +32,12 @@ let spSortOut = {col:'amount', dir:-1};  // money out category sort
 let spSortIn  = {col:'amount', dir:-1};  // money in category sort
 let spSortTxn = {col:'date',   dir:-1};  // transaction sort
 
-const SP_EXCLUDE = new Set(['__TRANSFERS__']);
-const SP_MONEY_IN = new Set(['__REFUND__', '__OTHER_INCOME__']);
-const SP_IN_LABEL = {'__REFUND__':'Refunds', '__OTHER_INCOME__':'Other Income'};
+// __BANK_TRANSFER__ = card repayment seen from the bank side (alert email). The card side
+// already records the payment as __TRANSFERS__, so this is shown greyed and left out of totals.
+const SP_EXCLUDE = new Set(['__TRANSFERS__', '__BANK_TRANSFER__']);
+const SP_MONEY_IN = new Set(['__REFUND__', '__OTHER_INCOME__', '__PAY__']);
+const SP_IN_LABEL = {'__REFUND__':'Refunds', '__OTHER_INCOME__':'Other Income', '__PAY__':'Pay',
+                     '__BANK_TRANSFER__':'Card payment (bank)'};
 
 // Category emoji map
 const SP_CAT_ICON = {
@@ -44,7 +50,8 @@ const SP_CAT_ICON = {
   'Alcohol':'🍷', 'Personal Care & Beauty':'💅', 'Gym & Fitness':'💪',
   'Electronics & Technology':'💻', 'Utilities':'💡', 'Vehicle Expenses':'🚗',
   'Services':'🔧',
-  'Refunds':'↩️', 'Other Income':'💰',
+  'Refunds':'↩️', 'Other Income':'💰', 'Pay':'💼',
+  'Direct Debits':'🧾', 'Card payment (bank)':'💳',
 };
 
 function initSpending(){
@@ -54,6 +61,8 @@ function initSpending(){
   if(!spFY || !fys.includes(spFY)) spFY = fys[0];
   renderSpFYBar();
   renderSpending();
+  spInited = true;
+  syncBankAlerts(false);
 }
 
 // ── Period selection (FY / rolling 12 months / all time / custom) ────────
@@ -149,7 +158,7 @@ function renderSpCardFilter(){
   sel.style.display = (cards.length + (hasNone && cards.length ? 1 : 0)) >= 2 ? '' : 'none';
   sel.innerHTML = '<option value="">All cards</option>'
     + cards.map(c => `<option value="${escHtml(c)}"${spCard===c?' selected':''}>${escHtml(c)}</option>`).join('')
-    + (hasNone && cards.length ? `<option value="__none__"${spCard==='__none__'?' selected':''}>Other / CSV imports</option>` : '');
+    + (hasNone && cards.length ? `<option value="__none__"${spCard==='__none__'?' selected':''}>Bank & CSV imports</option>` : '');
 }
 
 function renderSpFYBar(){
@@ -170,7 +179,8 @@ function renderSpFYBar(){
   }
   const vb = $('sp-view-bar');
   if(vb) vb.innerHTML = pill(spView==='cats', "setSpView('cats')", 'By category')
-                      + pill(spView==='txns', "setSpView('txns')", 'All transactions');
+                      + pill(spView==='txns', "setSpView('txns')", 'All transactions')
+                      + pill(false, "syncBankAlerts(true)", '⟳ Bank');
 }
 
 function setSpFY(fy){
@@ -198,14 +208,18 @@ function renderSpending(){
                        .reduce((s,d)=>s+(-d.amount),0);
   const totalIn  = data.filter(d=>d.amount>0&&!SP_EXCLUDE.has(d.category))
                        .reduce((s,d)=>s+d.amount,0);
-  const net = totalIn - totalOut;
+  // Income that arrived as bank alerts (pay + other credits) has its own card; it is kept out of
+  // Money In / Net Spend here so it doesn't swamp them. It is still listed under Money In below.
+  const totalInNoPay = data.filter(d=>d.amount>0&&!SP_EXCLUDE.has(d.category)&&!spIsAlertIncome(d))
+                           .reduce((s,d)=>s+d.amount,0);
+  const net = totalInNoPay - totalOut;
 
   $('sp-cards').innerHTML = [
     {l:'Total Paid (Credit Card)', v:'$'+totalSpent.toLocaleString('en-AU',{minimumFractionDigits:0,maximumFractionDigits:0}), s:'neg', sub:spPeriodLabel()+' card payments made', big:true, tint:'var(--debt-red)'},
     {l:'Total Categorised Spend',  v:'$'+totalOut.toLocaleString('en-AU',{minimumFractionDigits:0,maximumFractionDigits:0}), s:'neg', sub:'All money out', tint:'var(--debt-coral)'},
-    {l:'Money In (Refunds etc.)',   v:'$'+totalIn.toLocaleString('en-AU',{minimumFractionDigits:0,maximumFractionDigits:0}),  s:'pos', sub:'Refunds + credits', tint:'var(--cat-income)'},
+    {l:'Money In (Refunds etc.)', v:'$'+totalInNoPay.toLocaleString('en-AU',{minimumFractionDigits:0,maximumFractionDigits:0}),  s:'pos', sub:'Refunds + credits, excl. alert income', tint:'var(--cat-income)'},
     {l:'Net Spend',                 v:'$'+(Math.abs(net)).toLocaleString('en-AU',{minimumFractionDigits:0,maximumFractionDigits:0}), s:net>=0?'pos':'neg', sub:net>=0?'Net ahead':'Net out', tint:(net>=0?'var(--asset-teal)':'var(--debt-brick)')},
-  ].map((c,i)=>`<div class="card" style="${cardTint(c.tint)}" id="sp-card-${i}">
+  ].concat(spIncomeCards(data)).map((c,i)=>`<div class="card" style="${cardTint(c.tint)}" id="sp-card-${i}">
     <div class="card-label">${c.l}</div>
     <div class="card-value ${c.s}" id="sp-kpi-${i}" style="${c.big?'font-size:22px':''}">${c.v}</div>
     <div class="card-sub">${c.sub}</div>
@@ -213,7 +227,7 @@ function renderSpending(){
 
   // Animate badges when FY changes (like portfolio dashboard)
   const prev = window.__spKpiPrev || (window.__spKpiPrev = {});
-  const vals = [totalSpent||0, totalOut||0, totalIn||0, net||0];
+  const vals = [totalSpent||0, totalOut||0, totalInNoPay||0, net||0];
   const keys = ['sp-kpi-0','sp-kpi-1','sp-kpi-2','sp-kpi-3'];
   keys.forEach((id,i)=>{
     const el = $(id); if(!el) return;
@@ -742,6 +756,183 @@ function sortSpTxn(col){
   else { spSortTxn.col=col; spSortTxn.dir = col==='date'?-1:(col==='amount'?-1:1); }
   renderSpending();
 }
+
+
+// ── Income (bank alerts only) and net savings rate ─────────────────────
+// Income = pay + other credits that arrived as bank alert emails. Alerts only exist from the first
+// one onwards, so spend is counted from that same date; otherwise months with card spend but no
+// income data would drag the savings rate down.
+function spIsAlertIncome(d){
+  return d.src === 'bank-alert' && d.amount > 0 && (d.category === '__PAY__' || d.category === '__OTHER_INCOME__');
+}
+function spBankStart(){
+  let m = '';
+  for(const d of spendingData) if(d.src === 'bank-alert' && (!m || d.date < m)) m = d.date;
+  return m;
+}
+function spIncomeCards(data){
+  const start = spBankStart();
+  if(!start) return [];                                   // no alerts synced yet: no extra cards
+  const fmt0 = n => '$' + Math.round(n).toLocaleString('en-AU');
+  const none = why => [
+    {l:'Income (bank alerts)', v:'—', s:'pos', sub:why, tint:'var(--cat-income)'},
+    {l:'Net Savings Rate',     v:'—', s:'pos', sub:why, tint:'var(--asset-teal)'},
+  ];
+  if(spCard) return none('Choose all cards to see this');
+
+  const win = data.filter(d => d.date >= start);
+  const incRows = win.filter(spIsAlertIncome);
+  if(!incRows.length) return none('No alert income in this period');
+
+  const income = incRows.reduce((s,d) => s + d.amount, 0);
+  const out = win.filter(d=>d.amount<0&&!SP_MONEY_IN.has(d.category)&&!SP_EXCLUDE.has(d.category))
+                 .reduce((s,d) => s - d.amount, 0);
+  const offsets = win.filter(d=>d.amount>0&&!SP_EXCLUDE.has(d.category)&&!spIsAlertIncome(d))
+                     .reduce((s,d) => s + d.amount, 0);          // refunds etc. reduce net spend
+  const netSpend = out - offsets;
+  const saved = income - netSpend;
+  const rate = saved / income;
+
+  const byPerson = {};
+  incRows.forEach(d => { const k = d.person || 'Other'; byPerson[k] = (byPerson[k] || 0) + d.amount; });
+  const names = Object.keys(byPerson);
+  const split = names.length > 1 ? '<br>' + names.map(k => escHtml(k) + ' ' + fmt0(byPerson[k])).join(' · ') : '';
+  const earliest = data.reduce((m, d) => (!m || d.date < m) ? d.date : m, '');
+  const since = earliest && earliest < start
+    ? 'since ' + new Date(start + 'T00:00:00').toLocaleDateString('en-AU', {day:'numeric', month:'short'}) : 'from bank alerts';
+
+  return [
+    {l:'Income (bank alerts)', v:fmt0(income), s:'pos', sub:since + split, tint:'var(--cat-income)'},
+    {l:'Net Savings Rate', v:(rate*100).toFixed(1) + '%', s:rate>=0?'pos':'neg',
+     sub:fmt0(income) + ' in − ' + fmt0(netSpend) + ' net spend', tint:(rate>=0?'var(--asset-teal)':'var(--debt-brick)')},
+  ];
+}
+
+// ── BANK ALERT SYNC (Qudos alert emails → Gmail → Apps Script → Worker → here) ──
+// Rules: first match wins, tested against the alert's payer/payee name.
+// dir 'out' = money leaving the account, 'in' = money arriving. Edit freely:
+//   __BANK_TRANSFER__ = card repayment (greyed, not counted as spending)
+//   __PAY__           = pay / salary
+// Anything unmatched falls back to: credit → Other Income, debit → "Direct Debits".
+const SP_BANK_RULES = [
+  { match: /LATITUDE/i,         dir: 'out', category: '__BANK_TRANSFER__' },
+  { match: /^NAB\b/i,           dir: 'out', category: '__BANK_TRANSFER__' },
+  { match: /SUNSTATE AIRLINE/i, dir: 'in',  category: '__PAY__' },
+  { match: /^CMB\b/i,           dir: 'in',  category: '__PAY__' },
+];
+
+const BANK_LAST_KEY = 'pt_bank_last';   // ms timestamp of the last successful sync (UI-only)
+let bankSyncBusy = false;
+
+// Uses the same Worker URL (Settings) and sync token as the Odoo sync, so there is nothing new to enter.
+function bankBase(){
+  const u = (typeof getWorkerURL === 'function' ? getWorkerURL() : localStorage.getItem('cf_worker_url')) || '';
+  return u.replace(/\/+$/, '');
+}
+
+function spBankClassify(it){
+  const name = it.counterparty || '';
+  for(const r of SP_BANK_RULES){
+    if(r.dir === it.direction && r.match.test(name)) return r.category;
+  }
+  // Fall back to what the Apps Script decided from its own rules
+  if(it.direction === 'in'  && it.category === 'pay')            return '__PAY__';
+  if(it.direction === 'out' && it.category === 'card-repayment') return '__BANK_TRANSFER__';
+  return it.direction === 'in' ? '__OTHER_INCOME__' : 'Direct Debits';
+}
+
+function spBankRow(it){
+  const amt = Math.abs(Number(it.amount));
+  const who = it.person ? ' (' + it.person + ')' : '';
+  const row = {
+    date: it.date,
+    fy: spDateToFY(it.date),
+    amount: it.direction === 'in' ? amt : -amt,
+    category: spBankClassify(it),
+    merchant: it.counterparty || 'Bank alert',
+    details: (it.kind === 'direct-credit' ? 'Direct credit' : 'Direct debit') + ' · bank alert' + who,
+    bankId: it.id,
+    src: 'bank-alert'
+  };
+  if(it.person) row.person = it.person;
+  return row;
+}
+
+// Adds new alerts and re-applies the rules to ones already stored (so editing
+// SP_BANK_RULES and syncing again fixes old rows). Never touches non-alert rows.
+function spMergeBankRows(items){
+  const byId = new Map();
+  spendingData.forEach((d, i) => { if(d.bankId) byId.set(d.bankId, i); });
+  let added = 0, updated = 0, skipped = 0, unrecognised = 0;
+  for(const it of items){
+    if(!it || !it.id || !it.date){ skipped++; continue; }
+    if(it.kind === 'unrecognised' || (it.direction !== 'in' && it.direction !== 'out')){ unrecognised++; continue; }
+    const amt = Number(it.amount);
+    if(!(amt > 0)){ skipped++; continue; }
+    const row = spBankRow(it);
+    if(row.fy == null){ skipped++; continue; }
+    const i = byId.get(it.id);
+    if(i == null){ spendingData.push(row); added++; continue; }
+    const old = spendingData[i];
+    if(old.category !== row.category || Math.abs(old.amount - row.amount) > 0.005
+       || old.merchant !== row.merchant || old.date !== row.date || old.person !== row.person){
+      spendingData[i] = row; updated++;
+    }
+  }
+  return {added, updated, skipped, unrecognised};
+}
+
+async function syncBankAlerts(manual){
+  if(bankSyncBusy) return;
+  const status = $('sp-import-status');
+  const say = (msg, color) => { if(status){ status.style.display=''; status.style.color=color; status.textContent=msg; } };
+
+  const base = bankBase();
+  if(!base){ if(manual) say('✗ Set your Cloudflare Worker URL in Settings first.', 'var(--red)'); return; }
+  let token = localStorage.getItem('pt_odoo_token') || '';
+  if(!token){
+    if(!manual) return;                    // never pop a prompt unless the user asked
+    if(typeof odooSetToken !== 'function' || !odooSetToken()) return;
+    token = localStorage.getItem('pt_odoo_token') || '';
+  }
+  const last = Number(localStorage.getItem(BANK_LAST_KEY) || 0);
+  if(!manual && Date.now() - last < 10*60*1000) return;   // at most every 10 minutes in the background
+
+  bankSyncBusy = true;
+  try{
+    if(manual) say('Syncing bank alerts…', 'var(--text3)');
+    const r = await fetch(`${base}/?bankTxns=1&key=${encodeURIComponent(token)}`);
+    let j = null;
+    try{ j = await r.json(); }catch(e){}
+    if(r.status === 401){ if(manual) say('✗ Sync token rejected — re-enter it with SYNC ODOO.', 'var(--red)'); return; }
+    if(!r.ok || !j || !j.ok) throw new Error((j && j.error) || ('HTTP ' + r.status));
+
+    if(!spLoaded) loadSpending();          // never save before the stored data has been read
+    const res = spMergeBankRows(j.rows || []);
+    localStorage.setItem(BANK_LAST_KEY, String(Date.now()));
+    if(res.added || res.updated){
+      saveSpending();
+      if(spInited){ renderSpFYBar(); renderSpending(); }
+    }
+    const parts = [];
+    if(res.added) parts.push(res.added + ' new');
+    if(res.updated) parts.push(res.updated + ' updated');
+    if(res.unrecognised) parts.push(res.unrecognised + ' alert' + (res.unrecognised>1?'s':'') + ' in an unrecognised format skipped');
+    if(manual || res.added || res.updated){
+      const msg = parts.length ? '✓ Bank alerts: ' + parts.join(', ') : '✓ Bank alerts: up to date';
+      say(msg, 'var(--green)');
+      if(res.added || res.updated) notify(msg, 'ok');
+    }
+  }catch(e){
+    if(manual) say('✗ Bank sync failed: ' + e.message, 'var(--red)');
+    else console.warn('Bank alert sync failed:', e);
+  }finally{
+    bankSyncBusy = false;
+  }
+}
+
+// Sync again whenever the app comes back to the foreground (iOS PWA)
+document.addEventListener('visibilitychange', () => { if(!document.hidden) syncBankAlerts(false); });
 
 
 // ── BACKUP & RESTORE ──────────────────────────────────────────────────

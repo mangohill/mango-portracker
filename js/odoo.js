@@ -61,7 +61,7 @@ function odooTokens(s){
 function odooBuildIndex(){
   const idx = new Map();                       // key -> { category: count }
   for(const d of spendingData){
-    if(d.odooId != null || d.amount >= 0 || !d.category || d.category.startsWith('__') || d.category === 'Other Shopping') continue;
+    if(d.odooId != null || d.bankId || d.amount >= 0 || !d.category || d.category.startsWith('__') || d.category === 'Other Shopping') continue;
     for(const text of [d.merchant, d.details]){
       const toks = odooTokens(text);
       for(let L = 1; L <= 3 && L <= toks.length; L++){
@@ -178,7 +178,7 @@ async function syncOdoo(opts = {}){
       // already imported from a CSV aren't doubled up.
       // Rows synced before the card filter existed get their card label filled in here.
       if(byId.has(rec.odooId) && card && byId.get(rec.odooId).card !== card) byId.get(rec.odooId).card = card;
-      if(haveIds.has(rec.odooId) || isDupSpend(rec, spendingData.filter(d => d.odooId == null))){ skipped++; continue; }
+      if(haveIds.has(rec.odooId) || isDupSpend(rec, spendingData.filter(d => d.odooId == null && !d.bankId))){ skipped++; continue; }
       spendingData.push(rec); haveIds.add(rec.odooId); added++;
     }
     const recat = odooRecategorise();
