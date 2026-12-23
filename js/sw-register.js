@@ -496,7 +496,8 @@ function getDRPEnabledBaseSymbols(){
 }
 
 function isSymbolDRPEnabled(sym){
-  return !!getDRPEnabledBaseSymbols()[priceSymbol(sym)];
+  // The map's VALUE is the fractional flag (often false), so test for the key.
+  return Object.prototype.hasOwnProperty.call(getDRPEnabledBaseSymbols(), priceSymbol(sym));
 }
 
 function processDRP(){
