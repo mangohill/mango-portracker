@@ -634,6 +634,13 @@ input[type="color"]::-webkit-color-swatch{border:none;border-radius:3px;}
   #sp-cards .card.sp-save-neg:hover{background-image:linear-gradient(rgba(240,113,120,.10),rgba(240,113,120,.10));border-color:rgba(240,113,120,.34);box-shadow:0 8px 22px rgba(240,113,120,.10);}
 }
 
+/* ── Spending: owner badges on the Income card glow on hover like the Portfolio Change chips ── */
+.sp-ob{display:inline-block;line-height:1.5;border:1px solid transparent;cursor:pointer;transition:border-color .18s,box-shadow .18s;}
+@media (hover:hover) and (pointer:fine){
+  .sp-ob:hover{border-color:color-mix(in srgb,var(--bc) 55%,transparent);box-shadow:0 0 10px color-mix(in srgb,var(--bc) 35%,transparent);}
+}
+.sp-ob:focus-visible{outline:2px solid var(--teal);outline-offset:2px;}
+
 /* ── Card flash animations (subtle) ──────────────────────────────────── */
 @keyframes flashPos{0%{background:var(--green-dim);border-color:rgba(74,222,128,.4)}100%{background:var(--surface);border-color:var(--border)}}
 @keyframes flashNeg{0%{background:var(--red-dim);border-color:rgba(240,113,120,.4)}100%{background:var(--surface);border-color:var(--border)}}

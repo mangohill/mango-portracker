@@ -770,10 +770,60 @@ function spBankStart(){
   for(const d of spendingData) if(d.src === 'bank-alert' && (!m || d.date < m)) m = d.date;
   return m;
 }
+let spIncomeGroups = {};   // who -> {who, label, rows, total, since}; rebuilt on every render, read by the badge popup
+
+// Match an alert's person name ("Lumia") to one of the app's own owner keys, or '' if it isn't one.
+function spPersonKey(person){
+  if(!person || typeof getAllPersons !== 'function') return '';
+  const p = String(person).toLowerCase();
+  return getAllPersons().find(k => String(k).toLowerCase() === p
+    || (typeof getPersonLabel === 'function' && String(getPersonLabel(k)).toLowerCase() === p)) || '';
+}
+
+// Same pill as the Holdings table's Owner column. --bc feeds the hover glow in app.css.
+function spOwnerBadge(who, label){
+  const known = who !== 'other' && typeof getPersonColour === 'function';
+  const col = known ? getPersonColour(who) : 'var(--text2)';
+  const bg  = known && typeof getPersonColourAlpha === 'function' ? getPersonColourAlpha(who, '22') : 'rgba(255,255,255,.06)';
+  const open = `showIncomePopup('${who}')`;
+  return `<span class="sp-ob" role="button" tabindex="0" title="Click to see transactions" onclick="${open}" `
+    + `onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();${open}}" `
+    + `style="--bc:${col};font-size:10px;padding:0 5px;border-radius:10px;background:${bg};color:${col}">${escHtml(label)}</span>`;
+}
+
+// Click a badge: list the income behind that number (same period and start date as the card, so totals agree).
+// Clicking the same badge again, or ✕, closes it — same behaviour as the Biggest Movers popup.
+function showIncomePopup(who){
+  const id = 'sp-income-' + who;
+  if(document.getElementById(id)){ closeHudPopup(id); return; }
+  const g = spIncomeGroups[who];
+  if(!g) return;
+  const fmt2 = n => '$' + n.toLocaleString('en-AU', {minimumFractionDigits:2, maximumFractionDigits:2});
+  const rows = g.rows.slice().sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : 0);   // newest first
+  const body = rows.map(d => {
+    const when = new Date(d.date + 'T00:00:00').toLocaleDateString('en-AU', {day:'numeric', month:'short', year:'numeric'});
+    return `<tr>
+      <td style="padding:6px 12px 6px 0;color:var(--text3);font-family:var(--mono);white-space:nowrap">${when}</td>
+      <td style="padding:6px 12px 6px 0">${escHtml(d.merchant)}<span style="margin-left:6px;font-size:10px;color:var(--text3)">${d.category === '__PAY__' ? 'Pay' : 'Credit'}</span></td>
+      <td class="pos" style="padding:6px 0;text-align:right;font-family:var(--mono);font-weight:600;white-space:nowrap">+${fmt2(d.amount)}</td>
+    </tr>`;
+  }).join('');
+  const closeBtn = `<button onclick="closeHudPopup('${id}')" style="background:none;border:none;color:var(--text3);cursor:pointer;font-size:22px;line-height:1">✕</button>`;
+  openHudPopup(id, `
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
+      <div style="font-size:18px;font-weight:700;color:var(--text)">Income — ${escHtml(g.label)}</div>
+      ${closeBtn}
+    </div>
+    <div style="font-size:13px;color:var(--text3);margin-bottom:10px;font-family:var(--mono)">${escHtml(g.since)} · ${rows.length} transaction${rows.length === 1 ? '' : 's'} · ${fmt2(g.total)}</div>
+    <div style="max-height:60vh;overflow:auto"><table style="width:100%;border-collapse:collapse;font-size:14px">${body}</table></div>
+  `, {width:'520px', fontSize:'14px'});
+}
+
 function spIncomeCards(data){
   const start = spBankStart();
   if(!start) return [];                                   // no alerts synced yet: no extra cards
   const fmt0 = n => '$' + Math.round(n).toLocaleString('en-AU');
+  spIncomeGroups = {};
   const none = why => [
     {l:'Income (bank alerts)', v:'—', s:'pos', sub:why, tint:'var(--cat-income)'},
     {l:'Net Savings Rate',     v:'—', s:'pos', sub:why, tint:'var(--asset-teal)'},
@@ -793,16 +843,30 @@ function spIncomeCards(data){
   const saved = income - netSpend;
   const rate = saved / income;
 
-  const byPerson = {};
-  incRows.forEach(d => { const k = d.person || 'Other'; byPerson[k] = (byPerson[k] || 0) + d.amount; });
-  const names = Object.keys(byPerson);
-  const split = names.length > 1 ? '<br>' + names.map(k => escHtml(k) + ' ' + fmt0(byPerson[k])).join(' · ') : '';
+  // One group per owner (matched to the app's own persons), plus "Other" for credits with no owner.
+  const persons = typeof getAllPersons === 'function' ? getAllPersons().map(k => String(k).replace(/[^A-Za-z0-9_-]/g, '')) : [];
+  const groups = {};
+  incRows.forEach(d => {
+    const key = spPersonKey(d.person);
+    const who = key ? String(key).replace(/[^A-Za-z0-9_-]/g, '') : 'other';
+    const label = key ? (typeof getPersonLabel === 'function' ? getPersonLabel(key) : key) : 'Other';
+    const g = groups[who] || (groups[who] = {who, label, rows: [], total: 0});
+    g.rows.push(d); g.total += d.amount;
+  });
+  const rank = w => w === 'other' ? 999 : (persons.indexOf(w) < 0 ? 500 : persons.indexOf(w));
+  const order = Object.keys(groups).sort((x, y) => rank(x) - rank(y));
+  const split = '<div style="display:flex;flex-wrap:wrap;gap:5px 10px;margin-top:6px">' + order.map(w =>
+    `<span style="display:inline-flex;align-items:center;gap:5px;white-space:nowrap">${spOwnerBadge(w, groups[w].label)}`
+    + `<span style="color:var(--text2)">${fmt0(groups[w].total)}</span></span>`).join('') + '</div>';
   const earliest = data.reduce((m, d) => (!m || d.date < m) ? d.date : m, '');
   const since = earliest && earliest < start
     ? 'since ' + new Date(start + 'T00:00:00').toLocaleDateString('en-AU', {day:'numeric', month:'short'}) : 'from bank alerts';
 
   const money = n => (n < 0 ? '-' : '') + '$' + Math.round(Math.abs(n)).toLocaleString('en-AU');
   const sign = saved >= 0 ? 'pos' : 'neg';          // .pos / .neg are the app's green / red
+
+  order.forEach(w => { groups[w].since = since; });
+  spIncomeGroups = groups;
 
   return [
     {l:'Income (bank alerts)', v:fmt0(income), s:'pos', sub:since + split, tint:'var(--cat-income)'},
