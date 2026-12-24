@@ -909,11 +909,11 @@ function nwShowAfterTax(){
 // What-if growth per asset class. Nominal, before tax and selling costs.
 const NW_PROJ_KEY = 'pt_nw_proj';
 const NW_PROJ_ASSETS = [
-  {key:'stocks',   label:'Shares & ETFs', rate:6, color:NW_COLORS.portfolio},
-  {key:'crypto',   label:'Crypto',        rate:6, color:'var(--gold)'},
-  {key:'property', label:'Property',      rate:4, color:NW_COLORS.property},
+  {key:'stocks',   label:'Shares & ETFs', rate:7, color:NW_COLORS.portfolio},
+  {key:'crypto',   label:'Crypto',        rate:1, color:'var(--gold)'},
+  {key:'property', label:'Property',      rate:3, color:NW_COLORS.property},
   {key:'cash',     label:'Offset cash',   rate:0, color:NW_COLORS.cash},
-  {key:'super',    label:'Super',         rate:8, color:NW_COLORS.super},
+  {key:'super',    label:'Super',         rate:7, color:NW_COLORS.super},
 ];
 let _nwProjChart = null;
 
@@ -926,7 +926,7 @@ function nwProjSettings(){
 function nwProjSet(group, key, v){
   const s = nwProjSettings(), n = parseFloat(v);
   if(!isFinite(n)) return;
-  if(group === 'years') s.years = Math.min(40, Math.max(1, Math.round(n)));
+  if(group === 'years') s.years = Math.min(50, Math.max(1, Math.round(n)));
   else if(group === 'repay') s.repay = Math.max(0, n);
   else s[group][key] = group === 'rate' ? Math.min(100, Math.max(-99, n)) : n;
   localStorage.setItem(NW_PROJ_KEY, JSON.stringify(s));
@@ -967,33 +967,43 @@ function nwProjSeries(today, loan, s, exSuper){
   return { assets, vals, loans, net };
 }
 
+// Lifts darker category colours (property brown) so figures stay readable.
+function nwProjText(c){ return `color-mix(in srgb,${c} 78%,#fff)`; }
+
 function nwProjHtml(){
   const s = nwProjSettings(), today = nwProjToday(), exSuper = nwExSuper();
-  const td = 'text-align:right;padding:6px 8px;white-space:nowrap';
+  const td = 'text-align:right;padding:10px 12px;white-space:nowrap';
+  const big = c => `${td};font-family:var(--sans);font-size:15px;font-weight:700;font-variant-numeric:tabular-nums;color:${nwProjText(c)}`;
+  const card = (label, color, id, sub) => `<div class="card" style="${nwTint(color)}"><div class="card-label">${label}</div><div class="card-value" id="${id}" style="color:${nwProjText(color)}"></div><div class="card-sub" id="${id}-sub">${sub}</div></div>`;
   const inp = (group, key, val, step, label) => `<input class="fi" type="number" step="${step}" value="${val}" aria-label="${label}" style="width:90px;text-align:right" oninput="nwProjSet('${group}','${key}',this.value)">`;
   const rows = NW_PROJ_ASSETS.filter(a => !(exSuper && a.key === 'super')).map(a => `
-    <tr style="border-top:1px solid var(--border)">
-      <td style="padding:6px 8px"><span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${a.color};margin-right:6px"></span>${a.label}</td>
-      <td style="${td}">${n2(today[a.key],0)}</td>
+    <tr style="border-top:1px solid var(--border);background:color-mix(in srgb,${a.color} 11%,transparent)">
+      <td style="padding:10px 12px;border-left:3px solid ${a.color};font-family:var(--sans);font-weight:600"><span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${a.color};margin-right:6px"></span>${a.label}</td>
+      <td style="${big(a.color)}">${n2(today[a.key],0)}</td>
       <td style="${td}">${inp('rate', a.key, s.rate[a.key] ?? a.rate, 0.5, a.label+' growth % a year')}</td>
       <td style="${td}">${inp('add', a.key, s.add[a.key] || 0, 100, a.label+' added a month')}</td>
-      <td style="${td};font-weight:700" id="nw-proj-${a.key}"></td>
+      <td style="${big(a.color)}" id="nw-proj-${a.key}"></td>
     </tr>`).join('');
   return `
     <div class="tw" style="margin-bottom:18px">
       <div class="th"><span class="tt">Asset Projection${exSuper?' (excl. super)':''}</span><button type="button" class="btn btn-g" style="padding:3px 10px;font-size:11px" onclick="nwProjReset()">Reset</button></div>
       <div style="padding:16px 20px">
         <label style="display:flex;align-items:center;gap:12px;margin-bottom:10px;font-size:12px">Years ahead
-          <input type="range" min="1" max="40" value="${s.years}" style="flex:1;max-width:320px" oninput="nwProjSet('years','',this.value)">
-          <b id="nw-proj-years"></b></label>
-        <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-family:var(--mono);font-size:12px">
+          <input type="range" min="1" max="50" value="${s.years}" style="flex:1;max-width:420px;accent-color:var(--teal)" oninput="nwProjSet('years','',this.value)">
+          <b id="nw-proj-years" style="font-family:var(--sans);font-size:20px;color:var(--gold);min-width:2ch"></b></label>
+        <div class="cards" style="grid-template-columns:repeat(auto-fit,minmax(170px,1fr));margin-bottom:14px">
+          ${card('Net worth today', 'var(--asset-teal)', 'nw-proj-c-now', 'Starting point')}
+          ${card('Projected net worth', 'var(--gold)', 'nw-proj-c-end', '')}
+          ${card('Change', 'var(--green)', 'nw-proj-c-gain', '')}
+        </div>
+        <div style="overflow-x:auto;border:1px solid var(--border);border-radius:8px"><table style="width:100%;border-collapse:collapse;font-family:var(--mono);font-size:12px">
           <thead><tr style="color:var(--text3);font-size:10px"><th style="text-align:left;padding:4px 8px">Asset</th><th style="${td}">Today</th><th style="${td}">Growth % a year</th><th style="${td}">Added a month $</th><th style="${td}" id="nw-proj-head"></th></tr></thead>
           <tbody>${rows}
-            <tr style="border-top:1px solid var(--border)"><td style="padding:6px 8px">Loan</td><td style="${td}">${n2(nwLoanBalance(),0)}</td><td></td>
-              <td style="${td}">${inp('repay','', s.repay, 100, 'Loan principal repaid a month')}<div style="font-size:10px;color:var(--text3)">repaid</div></td><td style="${td};color:var(--red)" id="nw-proj-loan"></td></tr>
-            <tr style="border-top:2px solid var(--border);font-weight:700"><td style="padding:8px">Net worth</td><td style="${td}" id="nw-proj-now"></td><td></td><td></td><td style="${td};color:var(--gold)" id="nw-proj-net"></td></tr>
+            <tr style="border-top:1px solid var(--border)"><td style="padding:10px 12px;border-left:3px solid var(--red);font-family:var(--sans);font-weight:600">Loan</td><td style="${big('var(--red)')}">${n2(nwLoanBalance(),0)}</td><td></td>
+              <td style="${td}">${inp('repay','', s.repay, 100, 'Loan principal repaid a month')}<div style="font-size:10px;color:var(--text3)">repaid</div></td><td style="${big('var(--red)')}" id="nw-proj-loan"></td></tr>
+            <tr style="border-top:2px solid var(--border);font-weight:700"><td style="padding:8px">Net worth</td><td style="${big('var(--asset-teal)')}" id="nw-proj-now"></td><td></td><td></td><td style="${big('var(--gold)')}" id="nw-proj-net"></td></tr>
           </tbody></table></div>
-        <div style="height:240px;margin-top:12px"><canvas id="nw-proj-chart"></canvas></div>
+        <div style="height:320px;margin-top:12px"><canvas id="nw-proj-chart"></canvas></div>
         <div style="font-size:11px;color:var(--text3);margin-top:8px">Future dollars, not adjusted for inflation, tax or selling costs. Growth excludes any rent, or dividends you don't add yourself.</div>
       </div>
     </div>`;
@@ -1005,7 +1015,17 @@ function nwProjUpdate(){
   const s = nwProjSettings();
   const r = nwProjSeries(nwProjToday(), nwLoanBalance(), s, nwExSuper());
   const put = (id, t) => { $(id).textContent = t; };
-  r.assets.forEach(a => put('nw-proj-'+a.key, n2(r.vals[a.key][s.years],0)));
+  const signed = v => (v >= 0 ? '+' : '−') + n2(Math.abs(v),0);
+  r.assets.forEach(a => {
+    const end = r.vals[a.key][s.years], d = end - r.vals[a.key][0];
+    $('nw-proj-'+a.key).innerHTML = `${n2(end,0)}<div style="font-size:11px;font-weight:600;color:var(--${d<0?'red':'green'})">${signed(d)}</div>`;
+  });
+  const now = r.net[0], end = r.net[s.years];
+  put('nw-proj-c-now', n2(now,0));
+  put('nw-proj-c-end', n2(end,0));
+  put('nw-proj-c-end-sub', `In ${s.years} year${s.years===1?'':'s'}`);
+  put('nw-proj-c-gain', signed(end - now));
+  put('nw-proj-c-gain-sub', now > 0 ? `${(end/now).toFixed(1)}× today's net worth` : 'Compared with today');
   put('nw-proj-years', s.years);
   put('nw-proj-head', `In ${s.years} year${s.years===1?'':'s'}`);
   put('nw-proj-loan', n2(r.loans[s.years],0));
@@ -1015,14 +1035,16 @@ function nwProjUpdate(){
   if(_nwProjChart){ _nwProjChart.destroy(); _nwProjChart = null; }
   if(typeof Chart === 'undefined') return;
   const css = c => c.startsWith('var(') ? getComputedStyle(document.documentElement).getPropertyValue(c.slice(4,-1)).trim() : c;
-  const line = (label, data, color, width) => ({label, data, borderColor:css(color), backgroundColor:css(color), borderWidth:width, pointRadius:0, tension:0.2});
+  const fade = c => /^#[0-9a-f]{6}$/i.test(c) ? c+'80' : c;
+  const areas = r.assets.map((a,i) => ({label:a.label, data:r.vals[a.key], borderColor:css(a.color), backgroundColor:fade(css(a.color)),
+    borderWidth:1.5, pointRadius:0, tension:0.25, fill: i ? '-1' : 'origin', stack:'assets'}));
+  const netLine = {label:'Net worth', data:r.net, borderColor:'#e8edf2', backgroundColor:'#e8edf2', borderWidth:2.5, pointRadius:0, tension:0.25, fill:false, stack:'net'};
   _nwProjChart = new Chart($('nw-proj-chart'), {
     type:'line',
-    data:{ labels:r.net.map((_,y)=> y ? 'Yr '+y : 'Now'),
-      datasets:[ line('Net worth', r.net, '#2fc4a4', 3), ...r.assets.map(a=>line(a.label, r.vals[a.key], a.color, 1.5)) ] },
+    data:{ labels:r.net.map((_,y)=> y ? 'Yr '+y : 'Now'), datasets:[...areas, netLine] },
     options:{ responsive:true, maintainAspectRatio:false, animation:false, interaction:{mode:'index', intersect:false},
-      plugins:{ legend:{labels:{color:'#a8b0bc', boxWidth:8, boxHeight:8}}, tooltip:{callbacks:{label:c=>c.dataset.label+': '+n2(c.parsed.y,0)}} },
-      scales:{ x:{ticks:{color:'#79828f', maxTicksLimit:10}}, y:{ticks:{color:'#79828f', callback:v=>'$'+(v/1000).toFixed(0)+'k'}, grid:{color:'rgba(255,255,255,.04)'}} } },
+      plugins:{ legend:{labels:{color:'#a8b0bc', boxWidth:8, boxHeight:8, usePointStyle:true}}, tooltip:{callbacks:{label:c=>c.dataset.label+': '+n2(c.parsed.y,0)}} },
+      scales:{ x:{ticks:{color:'#79828f', maxTicksLimit:10}, grid:{display:false}}, y:{stacked:true, ticks:{color:'#79828f', callback:v=>'$'+(v/1e6>=1 ? (v/1e6).toFixed(1)+'M' : (v/1000).toFixed(0)+'k')}, grid:{color:'rgba(255,255,255,.04)'}} } },
   });
 }
 
