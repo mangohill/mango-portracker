@@ -905,6 +905,127 @@ function nwShowAfterTax(){
   render();
 }
 
+// ── ASSET PROJECTION ───────────────────────────────────────────────────
+// What-if growth per asset class. Nominal, before tax and selling costs.
+const NW_PROJ_KEY = 'pt_nw_proj';
+const NW_PROJ_ASSETS = [
+  {key:'stocks',   label:'Shares & ETFs', rate:6, color:NW_COLORS.portfolio},
+  {key:'crypto',   label:'Crypto',        rate:6, color:'var(--gold)'},
+  {key:'property', label:'Property',      rate:4, color:NW_COLORS.property},
+  {key:'cash',     label:'Offset cash',   rate:0, color:NW_COLORS.cash},
+  {key:'super',    label:'Super',         rate:8, color:NW_COLORS.super},
+];
+let _nwProjChart = null;
+
+function nwProjSettings(){
+  let s = {};
+  try{ s = JSON.parse(localStorage.getItem(NW_PROJ_KEY)) || {}; }catch(e){}
+  return { years: s.years || 10, rate: s.rate || {}, add: s.add || {}, repay: s.repay || 0 };
+}
+// group is 'rate' or 'add' (per asset), or 'years' / 'repay'
+function nwProjSet(group, key, v){
+  const s = nwProjSettings(), n = parseFloat(v);
+  if(!isFinite(n)) return;
+  if(group === 'years') s.years = Math.min(40, Math.max(1, Math.round(n)));
+  else if(group === 'repay') s.repay = Math.max(0, n);
+  else s[group][key] = group === 'rate' ? Math.min(100, Math.max(-99, n)) : n;
+  localStorage.setItem(NW_PROJ_KEY, JSON.stringify(s));
+  nwProjUpdate();
+}
+function nwProjReset(){
+  localStorage.removeItem(NW_PROJ_KEY);
+  renderNetWorth();
+}
+
+function nwProjToday(){
+  const v = { stocks:0, crypto:0, property:nwPropertyValue(), cash:nwOffsetCash(), super:nwSuperBalance() };
+  if(typeof calcH === 'function' && typeof prices !== 'undefined'){
+    calcH().forEach(h => {
+      const p = prices[typeof priceSymbol === 'function' ? priceSymbol(h.symbol) : h.symbol];
+      if(p != null) v[h.assetType === 'crypto' ? 'crypto' : 'stocks'] += p * h.units;
+    });
+  }
+  return v;
+}
+
+// Year-by-year values. Growth is the stated annual rate, with monthly
+// additions compounding in as they arrive.
+function nwProjSeries(today, loan, s, exSuper){
+  const assets = NW_PROJ_ASSETS.filter(a => !(exSuper && a.key === 'super'));
+  const vals = {}; assets.forEach(a => vals[a.key] = [today[a.key]]);
+  const loans = [loan], net = [assets.reduce((t,a)=>t+today[a.key],0) - loan];
+  for(let y = 1; y <= s.years; y++){
+    assets.forEach(a => {
+      const m = Math.pow(1 + (s.rate[a.key] ?? a.rate)/100, 1/12);
+      let b = vals[a.key][y-1];
+      for(let i = 0; i < 12; i++) b = Math.max(0, b*m + (s.add[a.key] || 0));
+      vals[a.key].push(b);
+    });
+    loans.push(Math.max(0, loan - s.repay*12*y));
+    net.push(assets.reduce((t,a)=>t+vals[a.key][y],0) - loans[y]);
+  }
+  return { assets, vals, loans, net };
+}
+
+function nwProjHtml(){
+  const s = nwProjSettings(), today = nwProjToday(), exSuper = nwExSuper();
+  const td = 'text-align:right;padding:6px 8px;white-space:nowrap';
+  const inp = (group, key, val, step, label) => `<input class="fi" type="number" step="${step}" value="${val}" aria-label="${label}" style="width:90px;text-align:right" oninput="nwProjSet('${group}','${key}',this.value)">`;
+  const rows = NW_PROJ_ASSETS.filter(a => !(exSuper && a.key === 'super')).map(a => `
+    <tr style="border-top:1px solid var(--border)">
+      <td style="padding:6px 8px"><span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${a.color};margin-right:6px"></span>${a.label}</td>
+      <td style="${td}">${n2(today[a.key],0)}</td>
+      <td style="${td}">${inp('rate', a.key, s.rate[a.key] ?? a.rate, 0.5, a.label+' growth % a year')}</td>
+      <td style="${td}">${inp('add', a.key, s.add[a.key] || 0, 100, a.label+' added a month')}</td>
+      <td style="${td};font-weight:700" id="nw-proj-${a.key}"></td>
+    </tr>`).join('');
+  return `
+    <div class="tw" style="margin-bottom:18px">
+      <div class="th"><span class="tt">Asset Projection${exSuper?' (excl. super)':''}</span><button type="button" class="btn btn-g" style="padding:3px 10px;font-size:11px" onclick="nwProjReset()">Reset</button></div>
+      <div style="padding:16px 20px">
+        <label style="display:flex;align-items:center;gap:12px;margin-bottom:10px;font-size:12px">Years ahead
+          <input type="range" min="1" max="40" value="${s.years}" style="flex:1;max-width:320px" oninput="nwProjSet('years','',this.value)">
+          <b id="nw-proj-years"></b></label>
+        <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-family:var(--mono);font-size:12px">
+          <thead><tr style="color:var(--text3);font-size:10px"><th style="text-align:left;padding:4px 8px">Asset</th><th style="${td}">Today</th><th style="${td}">Growth % a year</th><th style="${td}">Added a month $</th><th style="${td}" id="nw-proj-head"></th></tr></thead>
+          <tbody>${rows}
+            <tr style="border-top:1px solid var(--border)"><td style="padding:6px 8px">Loan</td><td style="${td}">${n2(nwLoanBalance(),0)}</td><td></td>
+              <td style="${td}">${inp('repay','', s.repay, 100, 'Loan principal repaid a month')}<div style="font-size:10px;color:var(--text3)">repaid</div></td><td style="${td};color:var(--red)" id="nw-proj-loan"></td></tr>
+            <tr style="border-top:2px solid var(--border);font-weight:700"><td style="padding:8px">Net worth</td><td style="${td}" id="nw-proj-now"></td><td></td><td></td><td style="${td};color:var(--gold)" id="nw-proj-net"></td></tr>
+          </tbody></table></div>
+        <div style="height:240px;margin-top:12px"><canvas id="nw-proj-chart"></canvas></div>
+        <div style="font-size:11px;color:var(--text3);margin-top:8px">Future dollars, not adjusted for inflation, tax or selling costs. Growth excludes any rent, or dividends you don't add yourself.</div>
+      </div>
+    </div>`;
+}
+
+// Repaints results only, so the input being typed in keeps focus.
+function nwProjUpdate(){
+  if(!$('nw-proj-net')) return;
+  const s = nwProjSettings();
+  const r = nwProjSeries(nwProjToday(), nwLoanBalance(), s, nwExSuper());
+  const put = (id, t) => { $(id).textContent = t; };
+  r.assets.forEach(a => put('nw-proj-'+a.key, n2(r.vals[a.key][s.years],0)));
+  put('nw-proj-years', s.years);
+  put('nw-proj-head', `In ${s.years} year${s.years===1?'':'s'}`);
+  put('nw-proj-loan', n2(r.loans[s.years],0));
+  put('nw-proj-now', n2(r.net[0],0));
+  put('nw-proj-net', n2(r.net[s.years],0));
+
+  if(_nwProjChart){ _nwProjChart.destroy(); _nwProjChart = null; }
+  if(typeof Chart === 'undefined') return;
+  const css = c => c.startsWith('var(') ? getComputedStyle(document.documentElement).getPropertyValue(c.slice(4,-1)).trim() : c;
+  const line = (label, data, color, width) => ({label, data, borderColor:css(color), backgroundColor:css(color), borderWidth:width, pointRadius:0, tension:0.2});
+  _nwProjChart = new Chart($('nw-proj-chart'), {
+    type:'line',
+    data:{ labels:r.net.map((_,y)=> y ? 'Yr '+y : 'Now'),
+      datasets:[ line('Net worth', r.net, '#2fc4a4', 3), ...r.assets.map(a=>line(a.label, r.vals[a.key], a.color, 1.5)) ] },
+    options:{ responsive:true, maintainAspectRatio:false, animation:false, interaction:{mode:'index', intersect:false},
+      plugins:{ legend:{labels:{color:'#a8b0bc', boxWidth:8, boxHeight:8}}, tooltip:{callbacks:{label:c=>c.dataset.label+': '+n2(c.parsed.y,0)}} },
+      scales:{ x:{ticks:{color:'#79828f', maxTicksLimit:10}}, y:{ticks:{color:'#79828f', callback:v=>'$'+(v/1000).toFixed(0)+'k'}, grid:{color:'rgba(255,255,255,.04)'}} } },
+  });
+}
+
 function renderNetWorth(){
   const panel = document.getElementById('panel-networth');
   if(!panel) return;
@@ -1028,6 +1149,8 @@ function renderNetWorth(){
       <div style="padding:16px 20px">${barHtml}</div>
     </div>
 
+    ${nwProjHtml()}
+
     <div class="tw">
       <div class="th"><span class="tt">FIRE Projection</span><span style="font-size:10px;color:var(--text3)">4% rule · estimates only</span></div>
       <div style="padding:16px 20px">
@@ -1091,6 +1214,7 @@ function renderNetWorth(){
   `;
 
   renderAnnualSnapshots();
+  nwProjUpdate();
 
   if(_nwFireChart){ _nwFireChart.destroy(); _nwFireChart = null; }
   const ctx = document.getElementById('nw-fire-chart');
