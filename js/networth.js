@@ -74,6 +74,18 @@ function nwSuperBalance(){
   return superAccounts.reduce((s,a) => s + (+a.balance || 0), 0);
 }
 
+// Whether the Net Worth tab (badge, composition bar and after-tax popup) leaves
+// super out. Toggled by clicking the Net Worth badge; remembered per device.
+function nwExSuper(){
+  return localStorage.getItem('pt_nw_ex_super') === '1';
+}
+function nwToggleSuper(){
+  localStorage.setItem('pt_nw_ex_super', nwExSuper() ? '0' : '1');
+  renderNetWorth();
+  const badge = document.getElementById('nw-badge'); // re-render replaced it; keep keyboard focus
+  if(badge) badge.focus({preventScroll:true});
+}
+
 // Most recent FY's categorised spend, for the FIRE number — falls back
 // to null (user must enter manually) if there's no spending data yet.
 function nwLatestAnnualSpend(){
@@ -623,7 +635,7 @@ function nwAfterTaxScenario(model, sel){
 // The portfolio is split the way the Portfolio tab's Stocks/Crypto views split it
 // (crypto vs everything else); a part with no holdings isn't offered at all.
 function nwAtBuildModel(est){
-  const portfolioVal = nwPortfolioValue(), superBal = nwSuperBalance();
+  const portfolioVal = nwPortfolioValue(), exSuper = nwExSuper(), superBal = exSuper ? 0 : nwSuperBalance();
   const segVal = { stocks: 0, crypto: 0 };
   if(typeof calcH === 'function' && typeof prices !== 'undefined'){
     calcH().forEach(h => {
@@ -652,7 +664,7 @@ function nwAtBuildModel(est){
     };
   });
   return {
-    persons: est.persons, taxFn: est.taxFn, portfolioVal, superBal, segments, props,
+    persons: est.persons, taxFn: est.taxFn, portfolioVal, superBal, exSuper, segments, props,
     netWorth: portfolioVal + nwPropertyValue() + nwOffsetCash() + superBal - nwLoanBalance(),
   };
 }
@@ -753,7 +765,7 @@ function nwShowAfterTax(){
   const header = `
     <div data-hud-header style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;margin-bottom:12px">
       <div style="min-width:0">
-        <div style="font-size:15px;font-weight:700;color:var(--text)">After-tax net worth</div>
+        <div style="font-size:15px;font-weight:700;color:var(--text)">After-tax net worth${model.exSuper ? ' (excluding super)' : ''}</div>
         <div id="nw-at-headline" style="margin-top:4px"></div>
       </div>
       <button class="btn btn-g" style="padding:3px 10px;font-size:11px;flex:0 0 auto" onclick="closeHudPopup('nw-after-tax')">✕</button>
@@ -761,7 +773,7 @@ function nwShowAfterTax(){
 
   const disclaimer = `
     <div style="margin-top:14px;color:var(--text3);font-size:10px;line-height:1.5">
-      Estimate of the capital gains tax if the holdings you've selected were sold today. Uses the 50% discount for assets held over 12 months, offsets losses against short-term gains first, and includes gains/losses already realised this financial year plus any carried-forward losses — so the tax shown is the extra tax the sale would add. Taxed at marginal rates (income tax + Medicare levy) on top of each person's estimated income, the same base-income estimate the CGT simulator auto-fills, so tax on a combination isn't the sum of each asset's tax: when you sell several things together, the total is exact but its split is attributed in order — shares &amp; ETFs first, then crypto, then property — each showing the extra tax it adds. A partial sale of shares or crypto assumes every parcel is sold in equal proportion. Main residence treated as exempt; super isn't reduced. Doesn't include the proposed CGT reform cut-off, brokerage on shares, or property selling costs unless you've set Est. Selling Costs % on the property, or other tax circumstances. Property selling costs (from each property's Est. Selling Costs %) are deducted in the after-tax figure. Estimate only — not tax advice.
+      Estimate of the capital gains tax if the holdings you've selected were sold today. Uses the 50% discount for assets held over 12 months, offsets losses against short-term gains first, and includes gains/losses already realised this financial year plus any carried-forward losses — so the tax shown is the extra tax the sale would add. Taxed at marginal rates (income tax + Medicare levy) on top of each person's estimated income, the same base-income estimate the CGT simulator auto-fills, so tax on a combination isn't the sum of each asset's tax: when you sell several things together, the total is exact but its split is attributed in order — shares &amp; ETFs first, then crypto, then property — each showing the extra tax it adds. A partial sale of shares or crypto assumes every parcel is sold in equal proportion. Main residence treated as exempt; ${model.exSuper ? 'super is left out' : "super isn't reduced"}. Doesn't include the proposed CGT reform cut-off, brokerage on shares, or property selling costs unless you've set Est. Selling Costs % on the property, or other tax circumstances. Property selling costs (from each property's Est. Selling Costs %) are deducted in the after-tax figure. Estimate only — not tax advice.
     </div>`;
 
   // ── live pieces ──
@@ -818,7 +830,7 @@ function nwShowAfterTax(){
         (nProps ? line('Properties kept (equity' + (anyOffset ? ' + offset cash' : '') + ')', dash(r.held.equity + r.held.offset)) : '') +
         r.segs.map(sg => line(`Cash from ${esc(sg.short)} sold (after CGT)`, dash(sg.cash), {color: sg.cash > 0.004 ? 'var(--green)' : ''})).join('') +
         (nProps ? line('Cash from property sales' + (anyOffset ? ' (incl. offset balances)' : ''), dash(r.propTotalCash), {color: r.propTotalCash > 0.004 ? 'var(--green)' : ''}) : '') +
-        line('Super (not sold)', n2(model.superBal)) +
+        (model.exSuper ? '' : line('Super (not sold)', n2(model.superBal))) +
         line('Total = after-tax net worth', n2(r.afterTaxNW), {bold: true, top: true, color:'var(--gold)'}))}`;
 
     const personRows = r.rows.length ? `
@@ -904,7 +916,8 @@ function renderNetWorth(){
   const propertyVal = nwPropertyValue();
   const loanBal = nwLoanBalance();
   // Net Worth = Portfolio + Property Value + Offset Cash + Super − Loan
-  const netWorth = portfolioVal + propertyVal + offsetCash + superBal - loanBal;
+  const exSuper = nwExSuper();
+  const netWorth = portfolioVal + propertyVal + offsetCash + (exSuper ? 0 : superBal) - loanBal;
   const {growthPct, monthlyContrib, annualSpend, currentAge, fiAge, reAge} = nwFireInputs();
   const fireNumber = annualSpend * 25; // 4% rule
 
@@ -913,7 +926,7 @@ function renderNetWorth(){
     {label:'Portfolio', val:portfolioVal, color:NW_COLORS.portfolio},
     {label:'Property equity', val:propertyEq, color:NW_COLORS.property},
     {label:'Offset cash', val:offsetCash, color:NW_COLORS.cash},
-    {label:'Super', val:superBal, color:NW_COLORS.super},
+    {label:'Super', val:exSuper ? 0 : superBal, color:NW_COLORS.super},
   ].filter(s => s.val > 0);
   // Percentages use the sum of the segments actually drawn. Dividing by
   // netWorth instead meant a negative component (e.g. underwater property
@@ -1002,11 +1015,11 @@ function renderNetWorth(){
 
   panel.innerHTML = `
     <div class="cards" id="nw-cards" style="grid-template-columns:repeat(auto-fit,minmax(180px,1fr))">
-      <div class="card" role="button" tabindex="0" title="Click for after-tax net worth" style="cursor:pointer;${nwTint(NW_COLORS.networth)}" onclick="nwShowAfterTax()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();nwShowAfterTax();}"><div class="card-label">Net Worth</div><div class="card-value neu">${n2(netWorth,0)}</div><div class="card-sub">Portfolio + Property + Cash + Super − Loan</div><div class="card-sub" style="color:#8fe6d2">Click for after-tax view ›</div></div>
+      <div class="card" id="nw-badge" role="button" tabindex="0" aria-pressed="${exSuper}" title="Click to ${exSuper?'include':'exclude'} super" style="cursor:pointer;${nwTint(NW_COLORS.networth)}" onclick="nwToggleSuper()" onkeydown="if(event.target===this&&(event.key==='Enter'||event.key===' ')){event.preventDefault();nwToggleSuper();}"><div class="card-label">Net Worth${exSuper?' (excl. super)':''}</div><div class="card-value neu">${n2(netWorth,0)}</div><div class="card-sub">Portfolio + Property + Cash ${exSuper?'':'+ Super '}− Loan</div><div class="card-sub">Click to ${exSuper?'include':'exclude'} super</div><button type="button" class="card-sub" style="display:block;background:none;border:0;padding:4px 0 0;font-family:inherit;cursor:pointer;color:#8fe6d2" onclick="event.stopPropagation();nwShowAfterTax()">Click for after-tax view ›</button></div>
       <div class="card" style="${nwTint(NW_COLORS.portfolio)}"><div class="card-label">Portfolio</div><div class="card-value neu">${n2(portfolioVal,0)}</div><div class="card-sub">Market value</div></div>
       <div class="card" style="${nwTint(NW_COLORS.property)}"><div class="card-label">Property Value</div><div class="card-value neu">${n2(propertyVal,0)}</div><div class="card-sub">Current value, gross</div></div>
       <div class="card" style="${nwTint(NW_COLORS.cash)}"><div class="card-label">Offset Cash</div><div class="card-value neu">${n2(offsetCash,0)}</div><div class="card-sub">Offset account balances</div></div>
-      <div class="card" style="${nwTint(NW_COLORS.super)}"><div class="card-label">Super</div><div class="card-value neu">${n2(superBal,0)}</div><div class="card-sub">All accounts</div></div>
+      <div class="card" style="${nwTint(NW_COLORS.super)}${exSuper?';opacity:.45':''}"><div class="card-label">Super</div><div class="card-value neu">${n2(superBal,0)}</div><div class="card-sub">${exSuper?'Not counted in Net Worth':'All accounts'}</div></div>
       <div class="card" style="${nwTint(NW_COLORS.loan)}"><div class="card-label">Loan</div><div class="card-value neu">${n2(loanBal,0)}</div><div class="card-sub">Total loan balance</div></div>
     </div>
 

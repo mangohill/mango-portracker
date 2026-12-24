@@ -19,7 +19,7 @@ function _bkDate(){ return typeof localDateStr === 'function' ? localDateStr() :
 // Small localStorage-only settings that had no home in the backup payload. Stored
 // as raw strings under data.pt_ls_extras so new keys can be added here alone.
 const BACKUP_LS_EXTRAS = ['pt_benchmarks','pt_price_alerts','pt_concentration_alerts',
-  'pt_holdings_fy_snapshots','pt_ath',
+  'pt_holdings_fy_snapshots','pt_ath','pt_nw_ex_super',
   'pt_fire_current_age','pt_fire_re_age','pt_fire_fi_age','pt_fire_monthly_contrib','pt_fire_growth_pct','pt_fire_annual_spend'];
 
 // Every localStorage key the app owns must be in exactly one of these three lists. The first is
