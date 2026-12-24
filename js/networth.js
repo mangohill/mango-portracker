@@ -978,7 +978,7 @@ function nwProjHtml(){
   const inp = (group, key, val, step, label) => `<input class="fi" type="number" step="${step}" value="${val}" aria-label="${label}" style="width:90px;text-align:right" oninput="nwProjSet('${group}','${key}',this.value)">`;
   const rows = NW_PROJ_ASSETS.filter(a => !(exSuper && a.key === 'super')).map(a => `
     <tr style="border-top:1px solid var(--border);background:color-mix(in srgb,${a.color} 11%,transparent)">
-      <td style="padding:10px 12px;border-left:3px solid ${a.color};font-family:var(--sans);font-weight:600"><span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${a.color};margin-right:6px"></span>${a.label}</td>
+      <td style="padding:10px 12px;border-left:3px solid ${a.color};font-family:var(--sans);font-size:15px;font-weight:600"><span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${a.color};margin-right:6px"></span>${a.label}</td>
       <td style="${big(a.color)}">${n2(today[a.key],0)}</td>
       <td style="${td}">${inp('rate', a.key, s.rate[a.key] ?? a.rate, 0.5, a.label+' growth % a year')}</td>
       <td style="${td}">${inp('add', a.key, s.add[a.key] || 0, 100, a.label+' added a month')}</td>
@@ -996,12 +996,12 @@ function nwProjHtml(){
           ${card('Projected net worth', 'var(--gold)', 'nw-proj-c-end', '')}
           ${card('Change', 'var(--green)', 'nw-proj-c-gain', '')}
         </div>
-        <div style="overflow-x:auto;border:1px solid var(--border);border-radius:8px"><table style="width:100%;border-collapse:collapse;font-family:var(--mono);font-size:12px">
+        <div style="overflow-x:auto;border:1px solid var(--border);border-radius:8px"><table style="width:100%;border-collapse:collapse;font-family:var(--mono);font-size:12px;-webkit-text-size-adjust:100%;text-size-adjust:100%">
           <thead><tr style="color:var(--text3);font-size:10px"><th style="text-align:left;padding:4px 8px">Asset</th><th style="${td}">Today</th><th style="${td}">Growth % a year</th><th style="${td}">Added a month $</th><th style="${td}" id="nw-proj-head"></th></tr></thead>
           <tbody>${rows}
-            <tr style="border-top:1px solid var(--border)"><td style="padding:10px 12px;border-left:3px solid var(--red);font-family:var(--sans);font-weight:600">Loan</td><td style="${big('var(--red)')}">${n2(nwLoanBalance(),0)}</td><td></td>
+            <tr style="border-top:1px solid var(--border)"><td style="padding:10px 12px;border-left:3px solid var(--red);font-family:var(--sans);font-size:15px;font-weight:600">Loan</td><td style="${big('var(--red)')}">${n2(nwLoanBalance(),0)}</td><td></td>
               <td style="${td}">${inp('repay','', s.repay, 100, 'Loan principal repaid a month')}<div style="font-size:10px;color:var(--text3)">repaid</div></td><td style="${big('var(--red)')}" id="nw-proj-loan"></td></tr>
-            <tr style="border-top:2px solid var(--border);font-weight:700"><td style="padding:8px">Net worth</td><td style="${big('var(--asset-teal)')}" id="nw-proj-now"></td><td></td><td></td><td style="${big('var(--gold)')}" id="nw-proj-net"></td></tr>
+            <tr style="border-top:2px solid var(--border);font-weight:700"><td style="padding:10px 12px;font-family:var(--sans);font-size:15px;font-weight:700">Net worth</td><td style="${big('var(--asset-teal)')}" id="nw-proj-now"></td><td></td><td></td><td style="${big('var(--gold)')}" id="nw-proj-net"></td></tr>
           </tbody></table></div>
         <div style="height:320px;margin-top:12px"><canvas id="nw-proj-chart"></canvas></div>
         <div style="font-size:11px;color:var(--text3);margin-top:8px">Future dollars, not adjusted for inflation, tax or selling costs. Growth excludes any rent, or dividends you don't add yourself.</div>
@@ -1028,7 +1028,8 @@ function nwProjUpdate(){
   put('nw-proj-c-gain-sub', now > 0 ? `${(end/now).toFixed(1)}× today's net worth` : 'Compared with today');
   put('nw-proj-years', s.years);
   put('nw-proj-head', `In ${s.years} year${s.years===1?'':'s'}`);
-  put('nw-proj-loan', n2(r.loans[s.years],0));
+  const paid = r.loans[0] - r.loans[s.years]; // a falling loan is good, so green
+  $('nw-proj-loan').innerHTML = `${n2(r.loans[s.years],0)}<div style="font-size:11px;font-weight:600;color:var(--${paid>0?'green':'text3'})">${paid>0?'−':''}${n2(paid,0)}</div>`;
   put('nw-proj-now', n2(r.net[0],0));
   put('nw-proj-net', n2(r.net[s.years],0));
 
