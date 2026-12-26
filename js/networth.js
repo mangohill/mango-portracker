@@ -914,24 +914,30 @@ const NW_PROJ_ASSETS = [
   {key:'property', label:'Property',      rate:3, color:NW_COLORS.property},
   {key:'cash',     label:'Offset cash',   rate:0, color:NW_COLORS.cash},
   {key:'super',    label:'Super',         rate:7, color:NW_COLORS.super},
+  {key:'saver',    label:'Savings account', rate:4, color:'#e58fb1'},
 ];
 let _nwProjChart = null;
 
 function nwProjSettings(){
   let s = {};
   try{ s = JSON.parse(localStorage.getItem(NW_PROJ_KEY)) || {}; }catch(e){}
-  const plan = Object.assign({adj:0}, s.plan);
-  return { years: s.years || 10, rate: s.rate || {}, add: s.add || {}, plan };
+  return { years: s.years || 10, rate: s.rate || {}, add: s.add || {}, save: !!s.save };
 }
-// group is 'rate' or 'add' (per asset), 'plan' (loan/offset plan) or 'years'
+// group is 'rate' or 'add' (per asset), or 'years'
 function nwProjSet(group, key, v){
   const s = nwProjSettings(), n = parseFloat(v);
   if(!isFinite(n)) return;
   if(group === 'years') s.years = Math.min(50, Math.max(1, Math.round(n)));
-  else if(group === 'plan') s.plan[key] = Math.min(15, Math.max(-10, n));
   else s[group][key] = group === 'rate' ? Math.min(100, Math.max(-99, n)) : n;
   localStorage.setItem(NW_PROJ_KEY, JSON.stringify(s));
   nwProjUpdate();
+}
+// Where spare money goes once every offset is full: savings account or ETFs.
+function nwProjSetSave(on){
+  const s = nwProjSettings();
+  s.save = !!on;
+  localStorage.setItem(NW_PROJ_KEY, JSON.stringify(s));
+  renderNetWorth();
 }
 function nwProjReset(){
   localStorage.removeItem(NW_PROJ_KEY);
@@ -939,7 +945,7 @@ function nwProjReset(){
 }
 
 function nwProjToday(){
-  const v = { stocks:0, crypto:0, property:nwPropertyValue(), cash:nwOffsetCash(), super:nwSuperBalance() };
+  const v = { stocks:0, crypto:0, property:nwPropertyValue(), cash:nwOffsetCash(), super:nwSuperBalance(), saver:0 };
   if(typeof calcH === 'function' && typeof prices !== 'undefined'){
     calcH().forEach(h => {
       const p = prices[typeof priceSymbol === 'function' ? priceSymbol(h.symbol) : h.symbol];
@@ -963,11 +969,11 @@ function nwProjSplits(){
   (typeof properties === 'undefined' ? [] : properties.filter(p => !p.sold)).forEach(p => {
     (propMetrics(p).splits || []).forEach((sp, i) => {
       const label = sp.label || 'Split ' + (i+1);
-      // DHHF 2 pays itself from its own offset and isn't topped up. The other
+      // DHHF 2 pays itself from its own offset and is topped up last of all. The other
       // Mango splits are paid from Qudos and are offset last.
       const self = /mango/i.test(p.name || '') && /dh+f+2/i.test(label.replace(/[^a-z0-9]/gi,''));
       out.push({ name: `${p.name || 'Property'} · ${label}`, self, own: !/mango/i.test(p.name || ''),
-        rank: self ? 8 : nwProjRank(p.name || ''),
+        rank: self ? 10 : nwProjRank(p.name || ''),
         bal: +sp.balance || 0, off: +sp.offset || 0, rate: +sp.rate || 0, repay: +sp.repay || 0 });
     });
   });
@@ -978,8 +984,8 @@ function nwProjSplits(){
 // Month by month. The savings figures are the NET rise in total offset after
 // all repayments, so repayments reduce loans without reducing offsets here.
 function nwProjSeries(today, splits, s, exSuper){
-  const assets = NW_PROJ_ASSETS.filter(a => !(exSuper && a.key === 'super'));
-  const P = s.plan, L = splits.map(x => Object.assign({}, x, {full:null, paid:null, int:0}));
+  const assets = NW_PROJ_ASSETS.filter(a => !(exSuper && a.key === 'super') && (s.save || a.key !== 'saver'));
+  const L = splits.map(x => Object.assign({}, x, {full:null, paid:null, int:0}));
   const v = Object.assign({}, today);
   const owed = () => L.reduce((t,x) => t + x.bal, 0);
   let spare = 0, interest = 0;
@@ -999,7 +1005,7 @@ function nwProjSeries(today, splits, s, exSuper){
     L.forEach(x => {
       if(x.bal <= 0) return;
       const before = x.bal, wasFull = x.off >= x.bal;
-      const int = Math.max(0, x.bal - x.off) * Math.max(0, x.rate + P.adj) / 1200;
+      const int = Math.max(0, x.bal - x.off) * x.rate / 1200;
       interest += int; x.int += int;
       if(x.repay > 0) x.bal = Math.max(0, x.bal - (x.repay - int));
       if(x.bal < 0.01){ x.bal = 0; x.paid = m; }
@@ -1009,13 +1015,12 @@ function nwProjSeries(today, splits, s, exSuper){
       else if(x.own && wasFull) x.off = Math.max(0, x.off - (before - x.bal));
     });
     L.forEach(x => {
-      if(x.self) return;
       const t = Math.min(spare, Math.max(0, x.bal - x.off)); x.off += t; spare -= t;
       if(t > 0) x.own = true; // once filling starts, repayments come from this offset
       if(x.full == null && x.bal > 0 && x.bal - x.off < 1) x.full = m;
     });
     // Spare money is only left once every loan is fully offset: invest it.
-    v.stocks += spare; spare = 0;
+    v[s.save ? 'saver' : 'stocks'] += spare; spare = 0;
     v.cash = L.reduce((t,x) => t + x.off, 0);
     if(m % 12 === 0){
       assets.forEach(a => vals[a.key].push(v[a.key]));
@@ -1036,15 +1041,14 @@ function nwProjHtml(){
   const big = c => `${td};font-family:var(--sans);font-size:15px;font-weight:700;font-variant-numeric:tabular-nums;color:${nwProjText(c)}`;
   const card = (label, color, id, sub) => `<div class="card" style="${nwTint(color)}"><div class="card-label">${label}</div><div class="card-value" id="${id}" style="color:${nwProjText(color)}"></div><div class="card-sub" id="${id}-sub">${sub}</div></div>`;
   const inp = (group, key, val, step, label) => `<input class="fi" type="number" step="${step}" value="${val}" aria-label="${label}" style="width:90px;text-align:right" oninput="nwProjSet('${group}','${key}',this.value)">`;
-  const rows = NW_PROJ_ASSETS.filter(a => !(exSuper && a.key === 'super')).map(a => `
+  const rows = NW_PROJ_ASSETS.filter(a => !(exSuper && a.key === 'super') && (s.save || a.key !== 'saver')).map(a => `
     <tr style="border-top:1px solid var(--border);background:color-mix(in srgb,${a.color} 11%,transparent)">
       <td style="padding:10px 12px;border-left:3px solid ${a.color};font-family:var(--sans);font-size:15px;font-weight:600"><span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${a.color};margin-right:6px"></span>${a.label}</td>
       <td style="${big(a.color)}">${n2(today[a.key],0)}</td>
       <td style="${td}">${a.key === 'cash' ? '' : inp('rate', a.key, s.rate[a.key] ?? a.rate, 0.5, a.label+' growth % a year')}</td>
-      <td style="${td}">${inp('add', a.key, nwProjAdd(s, a.key), 100, a.label+' added a month')}</td>
+      <td style="${td}">${a.key === 'saver' ? '<span style="color:var(--text3)">spare money</span>' : inp('add', a.key, nwProjAdd(s, a.key), 100, a.label+' added a month')}</td>
       <td style="${big(a.color)}" id="nw-proj-${a.key}"></td>
     </tr>`).join('');
-  const planBox = (key, label, step) => `<label style="font-size:11px;color:var(--text3)">${label}<input class="fi" type="number" step="${step}" value="${s.plan[key]}" style="display:block;width:100%;margin-top:4px" oninput="nwProjSet('plan','${key}',this.value)"></label>`;
   const splits = nwProjSplits();
   const warn = [
     splits.some(x => x.bal > 0 && !x.repay) ? 'A split has no monthly repayment saved, so its balance is held flat.' : '',
@@ -1061,9 +1065,9 @@ function nwProjHtml(){
           ${card('Projected net worth', 'var(--gold)', 'nw-proj-c-end', '')}
           ${card('Change', 'var(--green)', 'nw-proj-c-gain', '')}
         </div>
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-bottom:14px">
-          ${planBox('adj','Interest rate change %',0.25)}
-        </div>
+        <label style="display:flex;align-items:center;gap:8px;margin-bottom:12px;font-size:13px;cursor:pointer">
+          <input type="checkbox" ${s.save?'checked':''} style="width:18px;height:18px;accent-color:var(--teal)" onchange="nwProjSetSave(this.checked)">
+          Once all loans are fully offset, put spare money in a savings account instead of Shares &amp; ETFs</label>
         <div style="overflow-x:auto;border:1px solid var(--border);border-radius:8px"><table style="width:100%;border-collapse:collapse;font-family:var(--mono);font-size:12px;-webkit-text-size-adjust:100%;text-size-adjust:100%">
           <thead><tr style="color:var(--text3);font-size:10px"><th style="text-align:left;padding:4px 8px">Asset</th><th style="${td}">Today</th><th style="${td}">Growth % a year</th><th style="${td}">Added a month $</th><th style="${td}" id="nw-proj-head"></th></tr></thead>
           <tbody>${rows}
@@ -1142,10 +1146,10 @@ function nwProjUpdate(){
   const cell = 'padding:8px 12px;text-align:right;white-space:nowrap';
   const rows = full.splits.filter(x => x.bal > 0 || x.paid != null).map((x,i) => `<tr style="border-top:1px solid var(--border)">
       <td style="padding:8px 12px">${i+1}. ${esc(x.name)}</td>
-      <td style="${cell};color:var(--green);font-weight:700">${x.self ? 'Not topped up' : when(x.full)}</td>
+      <td style="${cell};color:var(--green);font-weight:700">${when(x.full)}</td>
       <td style="${cell}">${when(x.paid)}</td></tr>`).join('');
   $('nw-proj-plan').innerHTML = `<button type="button" class="btn btn-g" style="font-size:13px;font-weight:700;padding:6px 12px;margin-bottom:6px" onclick="nwProjShowPlan()">Loan plan: year by year ›</button>
-    <div style="color:var(--text3)">Spare money fills one offset at a time, in this order. DHHF 2 pays itself from its own offset. When the others are full, spare money goes into Shares &amp; ETFs.</div>
+    <div style="color:var(--text3)">Spare money fills one offset at a time, in this order. DHHF 2 pays itself from its own offset and is filled last. When all are full, spare money goes into ${s.save ? 'your savings account' : 'Shares &amp; ETFs'}.</div>
     <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px">
       <thead><tr style="font-size:11px;color:var(--text3)"><th style="text-align:left;padding:4px 12px">Loan</th><th style="${cell}">Interest stops<br>(offset = loan)</th><th style="${cell}">Loan gone<br>($0 owing)</th></tr></thead>
       <tbody>${rows}</tbody></table></div>
