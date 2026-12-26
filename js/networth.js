@@ -963,11 +963,16 @@ function nwProjSplits(){
   (typeof properties === 'undefined' ? [] : properties.filter(p => !p.sold)).forEach(p => {
     (propMetrics(p).splits || []).forEach((sp, i) => {
       const label = sp.label || 'Split ' + (i+1);
-      out.push({ name: `${p.name || 'Property'} · ${label}`, rank: nwProjRank(p.name || ''),
+      // DHHF 2 pays itself from its own offset and isn't topped up. The other
+      // Mango splits are paid from Qudos and are offset last.
+      const self = /mango/i.test(p.name || '') && /dh+f+2/i.test(label.replace(/[^a-z0-9]/gi,''));
+      out.push({ name: `${p.name || 'Property'} · ${label}`, self, own: !/mango/i.test(p.name || ''),
+        rank: self ? 8 : nwProjRank(p.name || ''),
         bal: +sp.balance || 0, off: +sp.offset || 0, rate: +sp.rate || 0, repay: +sp.repay || 0 });
     });
   });
-  return out.sort((a,b) => a.rank - b.rank); // stable: split 1, then 2, …
+  // Qudos-paid splits go smallest loan first.
+  return out.sort((a,b) => a.rank - b.rank || (a.rank === 9 ? a.bal - b.bal : 0));
 }
 
 // Month by month. The savings figures are the NET rise in total offset after
@@ -992,16 +997,21 @@ function nwProjSeries(today, splits, s, exSuper){
     });
     spare += nwProjAdd(s, 'cash');
     L.forEach(x => {
-      if(x.bal <= 0){ if(x.paid != null) spare += x.repay; return; } // freed repayment
+      if(x.bal <= 0) return;
+      const before = x.bal, wasFull = x.off >= x.bal;
       const int = Math.max(0, x.bal - x.off) * Math.max(0, x.rate + P.adj) / 1200;
       interest += int; x.int += int;
       if(x.repay > 0) x.bal = Math.max(0, x.bal - (x.repay - int));
       if(x.bal < 0.01){ x.bal = 0; x.paid = m; }
+      // A full offset pays its own repayment, so it falls with the loan.
+      // Nothing is moved to another loan's offset.
+      if(x.self) x.off = Math.max(0, x.off - (before - x.bal + int));
+      else if(x.own && wasFull) x.off = Math.max(0, x.off - (before - x.bal));
     });
-    // Offset above a loan's balance moves on.
-    L.forEach(x => { if(x.off > x.bal){ spare += x.off - x.bal; x.off = x.bal; } });
     L.forEach(x => {
+      if(x.self) return;
       const t = Math.min(spare, Math.max(0, x.bal - x.off)); x.off += t; spare -= t;
+      if(t > 0) x.own = true; // once filling starts, repayments come from this offset
       if(x.full == null && x.bal > 0 && x.bal - x.off < 1) x.full = m;
     });
     // Spare money is only left once every loan is fully offset: invest it.
@@ -1132,10 +1142,10 @@ function nwProjUpdate(){
   const cell = 'padding:8px 12px;text-align:right;white-space:nowrap';
   const rows = full.splits.filter(x => x.bal > 0 || x.paid != null).map((x,i) => `<tr style="border-top:1px solid var(--border)">
       <td style="padding:8px 12px">${i+1}. ${esc(x.name)}</td>
-      <td style="${cell};color:var(--green);font-weight:700">${when(x.full)}</td>
+      <td style="${cell};color:var(--green);font-weight:700">${x.self ? 'Not topped up' : when(x.full)}</td>
       <td style="${cell}">${when(x.paid)}</td></tr>`).join('');
   $('nw-proj-plan').innerHTML = `<button type="button" class="btn btn-g" style="font-size:13px;font-weight:700;padding:6px 12px;margin-bottom:6px" onclick="nwProjShowPlan()">Loan plan: year by year ›</button>
-    <div style="color:var(--text3)">Spare money fills one offset at a time, in this order. When all are full, it goes into Shares &amp; ETFs.</div>
+    <div style="color:var(--text3)">Spare money fills one offset at a time, in this order. DHHF 2 pays itself from its own offset. When the others are full, spare money goes into Shares &amp; ETFs.</div>
     <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px">
       <thead><tr style="font-size:11px;color:var(--text3)"><th style="text-align:left;padding:4px 12px">Loan</th><th style="${cell}">Interest stops<br>(offset = loan)</th><th style="${cell}">Loan gone<br>($0 owing)</th></tr></thead>
       <tbody>${rows}</tbody></table></div>
