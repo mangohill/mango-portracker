@@ -920,7 +920,7 @@ let _nwProjChart = null;
 function nwProjSettings(){
   let s = {};
   try{ s = JSON.parse(localStorage.getItem(NW_PROJ_KEY)) || {}; }catch(e){}
-  const plan = Object.assign({before:6000, after:3000, etf:3000, lump:232000, month:12, adj:0}, s.plan);
+  const plan = Object.assign({adj:0}, s.plan);
   return { years: s.years || 10, rate: s.rate || {}, add: s.add || {}, plan };
 }
 // group is 'rate' or 'add' (per asset), 'plan' (loan/offset plan) or 'years'
@@ -928,7 +928,7 @@ function nwProjSet(group, key, v){
   const s = nwProjSettings(), n = parseFloat(v);
   if(!isFinite(n)) return;
   if(group === 'years') s.years = Math.min(50, Math.max(1, Math.round(n)));
-  else if(group === 'plan') s.plan[key] = key === 'adj' ? Math.min(15, Math.max(-10, n)) : key === 'month' ? Math.max(1, Math.round(n)) : Math.max(0, n);
+  else if(group === 'plan') s.plan[key] = Math.min(15, Math.max(-10, n));
   else s[group][key] = group === 'rate' ? Math.min(100, Math.max(-99, n)) : n;
   localStorage.setItem(NW_PROJ_KEY, JSON.stringify(s));
   nwProjUpdate();
@@ -951,6 +951,9 @@ function nwProjToday(){
 
 // Payoff order for spare money. Mango is last, and its repayments come from
 // Qudos savings; the others come out of their own offsets.
+function nwProjAdd(s, key){
+  return s.add[key] ?? (key === 'stocks' || key === 'cash' ? 3000 : 0);
+}
 function nwProjRank(name){
   const i = [/wyndham/i, /deebing/i, /kall?angur/i].findIndex(re => re.test(name));
   return /mango/i.test(name) ? 9 : i < 0 ? 3 : i;
@@ -961,7 +964,6 @@ function nwProjSplits(){
     (propMetrics(p).splits || []).forEach((sp, i) => {
       const label = sp.label || 'Split ' + (i+1);
       out.push({ name: `${p.name || 'Property'} · ${label}`, rank: nwProjRank(p.name || ''),
-        etf: /dh+f+2/i.test(label.replace(/[^a-z0-9]/gi,'')),
         bal: +sp.balance || 0, off: +sp.offset || 0, rate: +sp.rate || 0, repay: +sp.repay || 0 });
     });
   });
@@ -975,7 +977,7 @@ function nwProjSeries(today, splits, s, exSuper){
   const P = s.plan, L = splits.map(x => Object.assign({}, x, {full:null, paid:null}));
   const v = Object.assign({}, today);
   const owed = () => L.reduce((t,x) => t + x.bal, 0);
-  let spare = 0, interest = 0, bought = false;
+  let spare = 0, interest = 0;
   v.cash = L.reduce((t,x) => t + x.off, 0);
   const vals = {}; assets.forEach(a => vals[a.key] = [v[a.key]]);
   const loans = [owed()], net = [assets.reduce((t,a) => t + v[a.key], 0) - loans[0]];
@@ -984,9 +986,9 @@ function nwProjSeries(today, splits, s, exSuper){
     assets.forEach(a => {
       if(a.key === 'cash') return;
       const g = Math.pow(1 + (s.rate[a.key] ?? a.rate)/100, 1/12);
-      v[a.key] = Math.max(0, v[a.key]*g + (a.key === 'stocks' ? (m > P.month ? P.etf : 0) : (s.add[a.key] || 0)));
+      v[a.key] = Math.max(0, v[a.key]*g + nwProjAdd(s, a.key));
     });
-    spare += m > P.month ? P.after : P.before;
+    spare += nwProjAdd(s, 'cash');
     L.forEach(x => {
       if(x.bal <= 0){ if(x.paid != null) spare += x.repay; return; } // freed repayment
       const int = Math.max(0, x.bal - x.off) * Math.max(0, x.rate + P.adj) / 1200;
@@ -994,16 +996,8 @@ function nwProjSeries(today, splits, s, exSuper){
       if(x.repay > 0) x.bal = Math.max(0, x.bal - (x.repay - int));
       if(x.bal < 0.01){ x.bal = 0; x.paid = m; }
     });
-    if(m === P.month){
-      bought = true;
-      let need = P.lump;
-      [...L.filter(x => x.etf), ...L.filter(x => !x.etf).reverse()].forEach(x => {
-        const t = Math.min(need, x.off); x.off -= t; need -= t; v.stocks += t;
-        if(t > 0) x.full = null; // no longer covered
-      });
-    }
-    // Offset above a loan's balance moves on. The ETF money stays put until spent.
-    L.forEach(x => { if(x.off > x.bal && !(x.etf && !bought)){ spare += x.off - x.bal; x.off = x.bal; } });
+    // Offset above a loan's balance moves on.
+    L.forEach(x => { if(x.off > x.bal){ spare += x.off - x.bal; x.off = x.bal; } });
     L.forEach(x => {
       const t = Math.min(spare, Math.max(0, x.bal - x.off)); x.off += t; spare -= t;
       if(x.full == null && x.bal > 0 && x.bal - x.off < 1) x.full = m;
@@ -1034,13 +1028,12 @@ function nwProjHtml(){
       <td style="padding:10px 12px;border-left:3px solid ${a.color};font-family:var(--sans);font-size:15px;font-weight:600"><span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${a.color};margin-right:6px"></span>${a.label}</td>
       <td style="${big(a.color)}">${n2(today[a.key],0)}</td>
       <td style="${td}">${a.key === 'cash' ? '' : inp('rate', a.key, s.rate[a.key] ?? a.rate, 0.5, a.label+' growth % a year')}</td>
-      <td style="${td}">${a.key === 'cash' || a.key === 'stocks' ? '<span style="color:var(--text3)">see plan</span>' : inp('add', a.key, s.add[a.key] || 0, 100, a.label+' added a month')}</td>
+      <td style="${td}">${inp('add', a.key, nwProjAdd(s, a.key), 100, a.label+' added a month')}</td>
       <td style="${big(a.color)}" id="nw-proj-${a.key}"></td>
     </tr>`).join('');
   const planBox = (key, label, step) => `<label style="font-size:11px;color:var(--text3)">${label}<input class="fi" type="number" step="${step}" value="${s.plan[key]}" style="display:block;width:100%;margin-top:4px" oninput="nwProjSet('plan','${key}',this.value)"></label>`;
   const splits = nwProjSplits();
   const warn = [
-    splits.some(x => x.etf) ? '' : 'No split labelled DHHF2 was found, so the ETF money is taken from the last offsets in the payoff order.',
     splits.some(x => x.bal > 0 && !x.repay) ? 'A split has no monthly repayment saved, so its balance is held flat.' : '',
   ].filter(Boolean).join(' ');
   return `
@@ -1049,18 +1042,13 @@ function nwProjHtml(){
       <div style="padding:16px 20px">
         <label style="display:flex;align-items:center;gap:12px;margin-bottom:10px;font-size:12px">Years ahead
           <input type="range" min="1" max="50" value="${s.years}" style="flex:1;max-width:420px;accent-color:var(--teal)" oninput="nwProjSet('years','',this.value)">
-          <b id="nw-proj-years" style="font-family:var(--sans);font-size:20px;color:var(--gold);min-width:2ch"></b></label>
+          <b id="nw-proj-years" style="font-family:var(--sans);font-size:20px;color:var(--gold);min-width:9ch;white-space:nowrap"></b></label>
         <div class="cards" style="grid-template-columns:repeat(auto-fit,minmax(170px,1fr));margin-bottom:14px">
           ${card('Net worth today', 'var(--asset-teal)', 'nw-proj-c-now', 'Starting point')}
           ${card('Projected net worth', 'var(--gold)', 'nw-proj-c-end', '')}
           ${card('Change', 'var(--green)', 'nw-proj-c-gain', '')}
         </div>
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-bottom:14px">
-          ${planBox('before','Offset a month, before ETF buy $',500)}
-          ${planBox('lump','ETF buy from offset $',1000)}
-          ${planBox('month','Buy in month',1)}
-          ${planBox('after','Offset a month, after $',500)}
-          ${planBox('etf','ETFs a month, after $',500)}
           ${planBox('adj','Interest rate change %',0.25)}
         </div>
         <div style="overflow-x:auto;border:1px solid var(--border);border-radius:8px"><table style="width:100%;border-collapse:collapse;font-family:var(--mono);font-size:12px;-webkit-text-size-adjust:100%;text-size-adjust:100%">
@@ -1095,13 +1083,23 @@ function nwProjUpdate(){
   put('nw-proj-c-end-sub', `In ${s.years} year${s.years===1?'':'s'}`);
   put('nw-proj-c-gain', signed(end - now));
   put('nw-proj-c-gain-sub', now > 0 ? `${(end/now).toFixed(1)}× today's net worth` : 'Compared with today');
-  const when = m => { if(m === 0) return 'now'; if(m == null) return 'not within ' + s.years + (s.years===1?' year':' years');
+  // Dates come from a 50-year run, so they show whatever the slider is set to.
+  const full = nwProjSeries(nwProjToday(), nwProjSplits(), Object.assign({}, s, {years:50}), nwExSuper());
+  const when = m => { if(m === 0) return 'Already'; if(m == null) return 'Not in 50 years';
     const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() + m); return d.toLocaleDateString('en-AU',{month:'short', year:'numeric'}); };
   const esc = t => String(t).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-  $('nw-proj-plan').innerHTML = `<div style="font-weight:700">Loan plan</div><div style="color:var(--text3)">Once every loan is fully offset, spare money goes into Shares &amp; ETFs.</div>` +
-    r.splits.filter(x => x.bal > 0 || x.paid != null).map(x => `<div style="border-top:1px solid var(--border)">${esc(x.name)}: <span style="color:var(--green)">100% offset ${when(x.full)}</span> · paid off ${when(x.paid)}</div>`).join('') +
-    `<div style="border-top:1px solid var(--border)">Interest paid over ${s.years} year${s.years===1?'':'s'}: <b style="color:var(--red)">${n2(r.interest,0)}</b></div>`;
-  put('nw-proj-years', s.years);
+  const cell = 'padding:8px 12px;text-align:right;white-space:nowrap';
+  const rows = full.splits.filter(x => x.bal > 0 || x.paid != null).map((x,i) => `<tr style="border-top:1px solid var(--border)">
+      <td style="padding:8px 12px">${i+1}. ${esc(x.name)}</td>
+      <td style="${cell};color:var(--green);font-weight:700">${when(x.full)}</td>
+      <td style="${cell}">${when(x.paid)}</td></tr>`).join('');
+  $('nw-proj-plan').innerHTML = `<div style="font-weight:700;font-size:15px">Loan plan</div>
+    <div style="color:var(--text3)">Spare money fills one offset at a time, in this order. When all are full, it goes into Shares &amp; ETFs.</div>
+    <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px">
+      <thead><tr style="font-size:11px;color:var(--text3)"><th style="text-align:left;padding:4px 12px">Loan</th><th style="${cell}">Interest stops<br>(offset = loan)</th><th style="${cell}">Loan gone<br>($0 owing)</th></tr></thead>
+      <tbody>${rows}</tbody></table></div>
+    <div>Interest you'd pay up to ${new Date().getFullYear() + s.years}: <b style="color:var(--red)">${n2(r.interest,0)}</b></div>`;
+  put('nw-proj-years', `${s.years} (${new Date().getFullYear() + s.years})`);
   put('nw-proj-head', `In ${s.years} year${s.years===1?'':'s'}`);
   const paid = r.loans[0] - r.loans[s.years]; // a falling loan is good, so green
   $('nw-proj-loan').innerHTML = `${n2(r.loans[s.years],0)}<div style="font-size:11px;font-weight:600;color:var(--${paid>0?'green':'text3'})">${paid>0?'−':''}${n2(paid,0)}</div>`;
