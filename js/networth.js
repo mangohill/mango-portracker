@@ -1008,7 +1008,9 @@ function nwProjSeries(today, splits, s, exSuper){
       const t = Math.min(spare, Math.max(0, x.bal - x.off)); x.off += t; spare -= t;
       if(x.full == null && x.bal > 0 && x.bal - x.off < 1) x.full = m;
     });
-    v.cash = L.reduce((t,x) => t + x.off, 0) + spare;
+    // Spare money is only left once every loan is fully offset: invest it.
+    v.stocks += spare; spare = 0;
+    v.cash = L.reduce((t,x) => t + x.off, 0);
     if(m % 12 === 0){
       assets.forEach(a => vals[a.key].push(v[a.key]));
       loans.push(owed());
@@ -1093,12 +1095,12 @@ function nwProjUpdate(){
   put('nw-proj-c-end-sub', `In ${s.years} year${s.years===1?'':'s'}`);
   put('nw-proj-c-gain', signed(end - now));
   put('nw-proj-c-gain-sub', now > 0 ? `${(end/now).toFixed(1)}× today's net worth` : 'Compared with today');
-  const when = m => { if(m === 0) return 'now'; if(m == null) return 'after ' + s.years + ' yrs';
+  const when = m => { if(m === 0) return 'now'; if(m == null) return 'not within ' + s.years + (s.years===1?' year':' years');
     const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() + m); return d.toLocaleDateString('en-AU',{month:'short', year:'numeric'}); };
   const esc = t => String(t).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-  $('nw-proj-plan').innerHTML = `<div style="font-weight:700">Loan plan</div>` +
+  $('nw-proj-plan').innerHTML = `<div style="font-weight:700">Loan plan</div><div style="color:var(--text3)">Once every loan is fully offset, spare money goes into Shares &amp; ETFs.</div>` +
     r.splits.filter(x => x.bal > 0 || x.paid != null).map(x => `<div style="border-top:1px solid var(--border)">${esc(x.name)}: <span style="color:var(--green)">100% offset ${when(x.full)}</span> · paid off ${when(x.paid)}</div>`).join('') +
-    `<div style="border-top:1px solid var(--border)">Interest paid over ${s.years} yrs: <b style="color:var(--red)">${n2(r.interest,0)}</b></div>`;
+    `<div style="border-top:1px solid var(--border)">Interest paid over ${s.years} year${s.years===1?'':'s'}: <b style="color:var(--red)">${n2(r.interest,0)}</b></div>`;
   put('nw-proj-years', s.years);
   put('nw-proj-head', `In ${s.years} year${s.years===1?'':'s'}`);
   const paid = r.loans[0] - r.loans[s.years]; // a falling loan is good, so green
