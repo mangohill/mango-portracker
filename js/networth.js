@@ -974,13 +974,15 @@ function nwProjSplits(){
 // all repayments, so repayments reduce loans without reducing offsets here.
 function nwProjSeries(today, splits, s, exSuper){
   const assets = NW_PROJ_ASSETS.filter(a => !(exSuper && a.key === 'super'));
-  const P = s.plan, L = splits.map(x => Object.assign({}, x, {full:null, paid:null}));
+  const P = s.plan, L = splits.map(x => Object.assign({}, x, {full:null, paid:null, int:0}));
   const v = Object.assign({}, today);
   const owed = () => L.reduce((t,x) => t + x.bal, 0);
   let spare = 0, interest = 0;
   v.cash = L.reduce((t,x) => t + x.off, 0);
   const vals = {}; assets.forEach(a => vals[a.key] = [v[a.key]]);
   const loans = [owed()], net = [assets.reduce((t,a) => t + v[a.key], 0) - loans[0]];
+  const snap = () => L.map(x => ({bal:x.bal, off:x.off, int:x.int}));
+  const years = [snap()]; // per-split figures, today then each year
   L.forEach(x => { if(x.bal > 0 && x.off >= x.bal) x.full = 0; });
   for(let m = 1; m <= s.years*12; m++){
     assets.forEach(a => {
@@ -992,7 +994,7 @@ function nwProjSeries(today, splits, s, exSuper){
     L.forEach(x => {
       if(x.bal <= 0){ if(x.paid != null) spare += x.repay; return; } // freed repayment
       const int = Math.max(0, x.bal - x.off) * Math.max(0, x.rate + P.adj) / 1200;
-      interest += int;
+      interest += int; x.int += int;
       if(x.repay > 0) x.bal = Math.max(0, x.bal - (x.repay - int));
       if(x.bal < 0.01){ x.bal = 0; x.paid = m; }
     });
@@ -1008,10 +1010,11 @@ function nwProjSeries(today, splits, s, exSuper){
     if(m % 12 === 0){
       assets.forEach(a => vals[a.key].push(v[a.key]));
       loans.push(owed());
+      years.push(snap());
       net.push(assets.reduce((t,a) => t + v[a.key], 0) - owed());
     }
   }
-  return { assets, vals, loans, net, splits: L, interest };
+  return { assets, vals, loans, net, splits: L, interest, years };
 }
 
 // Lifts darker category colours (property brown) so figures stay readable.
@@ -1066,6 +1069,44 @@ function nwProjHtml(){
     </div>`;
 }
 
+// Year-by-year loan and offset balances, to sanity-check the projection.
+let _nwPlanRun = null;
+function nwProjShowPlan(){
+  const s = nwProjSettings();
+  _nwPlanRun = nwProjSeries(nwProjToday(), nwProjSplits(), Object.assign({}, s, {years:50}), nwExSuper());
+  const esc = t => String(t).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const opts = _nwPlanRun.splits.map((x,i) => `<option value="${i}">${esc(x.name)}</option>`).join('');
+  const panel = openHudPopup('nw-loan-plan', `
+    <div style="padding:14px 18px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+      <b style="font-size:15px;color:var(--text)">Loan and offset by year</b>
+      <select class="fi" aria-label="Loan" onchange="nwProjPlanTable(this.value)" style="max-width:100%"><option value="all">All loans</option>${opts}</select>
+      <button type="button" class="btn btn-g" onclick="closeHudPopup('nw-loan-plan')">Close</button>
+    </div>
+    <div id="nw-plan-table" style="padding:0 18px 16px;overflow-x:auto"></div>`,
+    { width:'860px', maxWidth:'96vw' });
+  if(panel) nwProjPlanTable('all');
+}
+function nwProjPlanTable(which){
+  const r = _nwPlanRun;
+  const picked = r.splits.map((x,i) => i).filter(i => which === 'all' || i === +which);
+  const rows = r.years.map(y => picked.reduce((t,i) => ({bal:t.bal+y[i].bal, off:t.off+y[i].off,
+    int:t.int+y[i].int, charged:t.charged+Math.max(0, y[i].bal-y[i].off)}), {bal:0, off:0, int:0, charged:0}));
+  const done = rows.findIndex(x => x.bal <= 0); // stop at the year the loan is gone
+  const cell = 'text-align:right;padding:7px 10px;white-space:nowrap';
+  const now = new Date();
+  const body = rows.slice(0, done < 0 ? rows.length : done+1).map((x,y) => `<tr style="border-top:1px solid var(--border)">
+    <td style="padding:7px 10px">${y ? now.toLocaleDateString('en-AU',{month:'short'})+' '+(now.getFullYear()+y) : 'Today'}</td>
+    <td style="${cell};color:var(--red)">${n2(x.bal,0)}</td>
+    <td style="${cell};color:var(--green)">${n2(x.off,0)}</td>
+    <td style="${cell}">${n2(x.charged,0)}</td>
+    <td style="${cell}">${y ? n2(rows[y-1].bal-x.bal,0) : ''}</td>
+    <td style="${cell}">${y ? n2(x.int-rows[y-1].int,0) : ''}</td></tr>`).join('');
+  const monthly = picked.reduce((t,i) => t + (r.splits[i].bal > 0 || r.splits[i].paid != null ? r.splits[i].repay : 0), 0);
+  const heads = ['Loan owing','Offset','Interest charged on','Paid off that year','Interest that year'].map(h => `<th style="${cell}">${h}</th>`).join('');
+  $('nw-plan-table').innerHTML = `<div style="margin-bottom:8px;color:var(--text2)">Saved repayments: <b>${n2(monthly,0)}</b> a month</div>
+    <table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="color:var(--text3);font-size:10px"><th style="text-align:left;padding:4px 10px">Year</th>${heads}</tr></thead><tbody>${body}</tbody></table>`;
+}
+
 // Repaints results only, so the input being typed in keeps focus.
 function nwProjUpdate(){
   if(!$('nw-proj-net')) return;
@@ -1093,7 +1134,7 @@ function nwProjUpdate(){
       <td style="padding:8px 12px">${i+1}. ${esc(x.name)}</td>
       <td style="${cell};color:var(--green);font-weight:700">${when(x.full)}</td>
       <td style="${cell}">${when(x.paid)}</td></tr>`).join('');
-  $('nw-proj-plan').innerHTML = `<div style="font-weight:700;font-size:15px">Loan plan</div>
+  $('nw-proj-plan').innerHTML = `<button type="button" class="btn btn-g" style="font-size:13px;font-weight:700;padding:6px 12px;margin-bottom:6px" onclick="nwProjShowPlan()">Loan plan: year by year ›</button>
     <div style="color:var(--text3)">Spare money fills one offset at a time, in this order. When all are full, it goes into Shares &amp; ETFs.</div>
     <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px">
       <thead><tr style="font-size:11px;color:var(--text3)"><th style="text-align:left;padding:4px 12px">Loan</th><th style="${cell}">Interest stops<br>(offset = loan)</th><th style="${cell}">Loan gone<br>($0 owing)</th></tr></thead>
